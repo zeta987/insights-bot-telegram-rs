@@ -4,9 +4,8 @@
 //! reaches a configured database. Every run gets a fresh temporary file, so the
 //! suite cannot observe or mutate developer data.
 //!
-//! Schema state comes entirely from `Database::connect_from_env`. The fixture
-//! applies no SQL of its own, so a test that sees a parity table has proved the
-//! application migrator created it.
+//! The fixture applies no SQL of its own. Tests can supply an existing schema
+//! before startup or let `Database::connect_from_env` initialize an empty file.
 
 use std::path::PathBuf;
 
@@ -14,14 +13,12 @@ use insights_bot_telegram_rs::{config::DbConfig, db::Database};
 use sqlx::{AnyPool, Row, TypeInfo, ValueRef, any::AnyRow};
 use tempfile::TempDir;
 
-/// The SQLite half of the additive parity migration, read for source alignment.
+/// The SQLite bootstrap, read for source alignment.
 ///
 /// The fixture never executes it; the application migrator owns that.
-pub const PARITY_MIGRATION_SQLITE: &str =
-    include_str!("../../migrations/sqlite/0003_rich_recap_parity.sql");
+pub const PARITY_MIGRATION_SQLITE: &str = include_str!("../../migrations/sqlite/0001_init.sql");
 /// The PostgreSQL half, compared against the SQLite half by the alignment test.
-pub const PARITY_MIGRATION_POSTGRES: &str =
-    include_str!("../../migrations/postgres/0003_rich_recap_parity.sql");
+pub const PARITY_MIGRATION_POSTGRES: &str = include_str!("../../migrations/postgres/0001_init.sql");
 
 /// One `PRAGMA table_info` row.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -54,15 +51,16 @@ impl SchemaFixture {
     ///
     /// Backslashes are normalised and the authority is left empty, so a Windows
     /// drive letter is parsed as part of the path instead of as a host.
-    fn database_url(&self) -> String {
+    pub fn database_url(&self) -> String {
         let path = self.database_path().to_string_lossy().replace('\\', "/");
         format!("sqlite:///{}?mode=rwc", path.trim_start_matches('/'))
     }
 
-    fn db_config(&self) -> DbConfig {
+    pub(super) fn db_config(&self) -> DbConfig {
         DbConfig {
             postgres_url: None,
             sqlite_file: Some(self.database_url()),
+            allow_empty: false,
         }
     }
 
@@ -151,10 +149,7 @@ pub async fn table_exists(pool: &AnyPool, table: &str) -> bool {
     !table_columns(pool, table).await.is_empty()
 }
 
-/// Column tuples of every `UNIQUE` constraint declared in the table source.
-///
-/// Primary-key and explicitly created indexes are excluded, so the result is
-/// exactly the set of source-declared uniqueness rules.
+/// All unique column tuples other than the primary key, including indexes.
 pub async fn unique_constraint_columns(pool: &AnyPool, table: &str) -> Vec<Vec<String>> {
     let indexes = sqlx::query(&format!("PRAGMA index_list({table})"))
         .fetch_all(pool)
@@ -167,7 +162,7 @@ pub async fn unique_constraint_columns(pool: &AnyPool, table: &str) -> Vec<Vec<S
         let name = text_at(row, 1);
         let unique = integer_at(row, 2) != 0;
         let origin = text_at(row, 3);
-        if !unique || origin != "u" {
+        if !unique || origin == "pk" {
             continue;
         }
 

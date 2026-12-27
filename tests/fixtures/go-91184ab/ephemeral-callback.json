@@ -1,0 +1,22 @@
+{
+  "update_id": 502,
+  "callback_query": {
+    "id": "cbq-ephemeral-1",
+    "from": {"id": 42, "is_bot": false, "first_name": "Alice", "username": "alice", "language_code": "en"},
+    "chat_instance": "chat-inst-1",
+    "data": "rl:tok123:zh-TW",
+    "message": {
+      "message_id": 0,
+      "date": 1763251200,
+      "chat": {"id": -100123456, "type": "supergroup", "title": "Recap Group"},
+      "ephemeral_message_id": 9007199254740991,
+      "receiver_user": {
+        "id": 42,
+        "is_bot": false,
+        "first_name": "Alice",
+        "username": "alice",
+        "language_code": "en"
+      }
+    }
+  }
+}

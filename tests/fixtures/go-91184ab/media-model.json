@@ -1,0 +1,186 @@
+{
+  "cases": [
+    {
+      "kind": "photo",
+      "normalized": "標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤…",
+      "system": "You describe an image that a member posted in a Telegram group chat, for a chat recap. Write in Traditional Chinese. Give one sentence of at most 60 characters about what the image shows. If it contains readable text that matters, such as a screenshot, a sign or a meme caption, add that text after a colon, at most 120 characters. If you cannot make out what it shows, answer exactly UNREADABLE. Output plain text on one line: no Markdown, no brackets, no quotes, no prefix.",
+      "user": [
+        {
+          "type": "text",
+          "text": "Describe this photo. Context: Context hint"
+        },
+        {
+          "type": "image_url",
+          "image_url": {
+            "url": "data:image/png;base64,AAECAwoLDA0UFQ=="
+          }
+        }
+      ]
+    },
+    {
+      "kind": "sticker",
+      "normalized": "標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 …",
+      "system": "You label a Telegram sticker or custom emoji for a chat recap. Write in Traditional Chinese. Output a label of at most 12 characters that names what it shows and the emotion it conveys, for example \"drooling love-struck anime girl\" written in that language. If it is mainly text, such as a word or a character, give that text and what it means. If you cannot make out what it shows, answer exactly UNREADABLE. Output the label only, on one line: no brackets, no quotes, no ending punctuation.",
+      "user": [
+        {
+          "type": "text",
+          "text": "Describe this sticker. Context: Context hint"
+        },
+        {
+          "type": "image_url",
+          "image_url": {
+            "url": "data:image/png;base64,AAECAwoLDA0UFQ=="
+          }
+        }
+      ]
+    },
+    {
+      "kind": "voice",
+      "normalized": "標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標…",
+      "system": "You transcribe a voice message from a Telegram group chat for a chat recap. Transcribe the speech word for word in the language it is spoken in. If the transcript would be longer than 300 characters, write a faithful summary of at most 300 characters in Traditional Chinese instead. If there is no speech, describe the sound in at most 30 characters in Traditional Chinese. Output plain text on one line: no Markdown, no brackets, no quotes, no prefix.",
+      "user": [
+        {
+          "type": "text",
+          "text": "Describe this voice. Context: Context hint"
+        },
+        {
+          "type": "image_url",
+          "image_url": {
+            "url": "data:image/png;base64,AAECAwoLDA0UFQ=="
+          }
+        }
+      ]
+    },
+    {
+      "kind": "animation",
+      "normalized": "標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 …",
+      "system": "You describe a GIF that a member posted in a Telegram group chat, for a chat recap. Write in Traditional Chinese. Give one sentence of at most 50 characters about what happens and the mood it conveys; add any readable caption text after a colon. If you cannot make out what it shows, answer exactly UNREADABLE. Output plain text on one line: no Markdown, no brackets, no quotes, no prefix.",
+      "user": [
+        {
+          "type": "text",
+          "text": "Describe this animation. Context: Context hint"
+        },
+        {
+          "type": "image_url",
+          "image_url": {
+            "url": "data:image/png;base64,AAECAwoLDA0UFQ=="
+          }
+        }
+      ]
+    },
+    {
+      "kind": "video",
+      "normalized": "標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 …",
+      "system": "You describe a video that a member posted in a Telegram group chat, for a chat recap. Write in Traditional Chinese. Say in at most 80 characters what the video shows, then summarize any speech or important on-screen text in at most 150 characters. If you cannot make out what it shows, answer exactly UNREADABLE. Output plain text on one line: no Markdown, no brackets, no quotes, no prefix.",
+      "user": [
+        {
+          "type": "text",
+          "text": "Describe this video. Context: Context hint"
+        },
+        {
+          "type": "image_url",
+          "image_url": {
+            "url": "data:image/png;base64,AAECAwoLDA0UFQ=="
+          }
+        }
+      ]
+    },
+    {
+      "kind": "audio",
+      "normalized": "標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤…",
+      "system": "You describe an audio file that a member shared in a Telegram group chat, for a chat recap. Write in Traditional Chinese. If it is mostly speech, summarize what is said in at most 150 characters. If it is music, name the genre and mood, and the song if you recognize it, in at most 60 characters. Output plain text on one line: no Markdown, no brackets, no quotes, no prefix.",
+      "user": [
+        {
+          "type": "text",
+          "text": "Describe this audio. Context: Context hint"
+        },
+        {
+          "type": "image_url",
+          "image_url": {
+            "url": "data:image/png;base64,AAECAwoLDA0UFQ=="
+          }
+        }
+      ]
+    },
+    {
+      "kind": "document",
+      "normalized": "標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標籤 標…",
+      "system": "You summarize a file that a member shared in a Telegram group chat, for a chat recap. Write in Traditional Chinese. Say what kind of document it is and give its key content, figures or conclusions in at most 150 characters. Output plain text on one line: no Markdown, no brackets, no quotes, no prefix.",
+      "user": [
+        {
+          "type": "text",
+          "text": "Describe this document. Context: Context hint"
+        },
+        {
+          "type": "text",
+          "text": "File content:\nTable A\n研究結果 38"
+        }
+      ]
+    }
+  ],
+  "no_render": [
+    {
+      "type": "function",
+      "function": {
+        "name": "accept_description",
+        "description": "Finish the review with a description that matches the image, or an empty one if nothing can be made out.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "description"
+          ]
+        }
+      }
+    }
+  ],
+  "review": "You check descriptions of media posted in a Telegram group chat before they go into a chat recap. You see the image exactly as the describer saw it, together with the describer's description. If the description fits what the image shows, call accept_description with it unchanged. If it is wrong, vague, or only mentions shapes, blackness or emptiness, the content may be hidden, for example dark glyphs on a transparent background that renders as black. Then call rerender_image to run image code on the original file; you will see the new rendering. When you can see the content, call accept_description with a corrected description. If no rendering shows anything, call accept_description with an empty description. The describer followed these instructions, and your description must follow them too:\n\n",
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "accept_description",
+        "description": "Finish the review with a description that matches the image, or an empty one if nothing can be made out.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "description": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "description"
+          ]
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "rerender_image",
+        "description": "Re-render the original image with code and look at it again: light_background or dark_background flatten transparency, silhouette draws every visible pixel black on white, enhance_contrast stretches the contrast.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "rendering": {
+              "type": "string",
+              "enum": [
+                "light_background",
+                "dark_background",
+                "silhouette",
+                "enhance_contrast"
+              ]
+            }
+          },
+          "required": [
+            "rendering"
+          ]
+        }
+      }
+    }
+  ]
+}

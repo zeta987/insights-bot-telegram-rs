@@ -1,0 +1,170 @@
+[
+  {
+    "fallback": "Group chat recap of the past 0 hours",
+    "hours": "0 hours",
+    "language": "en",
+    "minutes": "0 minutes",
+    "n": 0
+  },
+  {
+    "fallback": "Group chat recap of the past 1 hour",
+    "hours": "1 hour",
+    "language": "en",
+    "minutes": "1 minute",
+    "n": 1
+  },
+  {
+    "fallback": "Group chat recap of the past 2 hours",
+    "hours": "2 hours",
+    "language": "en",
+    "minutes": "2 minutes",
+    "n": 2
+  },
+  {
+    "fallback": "Group chat recap of the past 5 hours",
+    "hours": "5 hours",
+    "language": "en",
+    "minutes": "5 minutes",
+    "n": 5
+  },
+  {
+    "fallback": "Group chat recap of the past 6 hours",
+    "hours": "6 hours",
+    "language": "en",
+    "minutes": "6 minutes",
+    "n": 6
+  },
+  {
+    "fallback": "Group chat recap of the past 12 hours",
+    "hours": "12 hours",
+    "language": "en",
+    "minutes": "12 minutes",
+    "n": 12
+  },
+  {
+    "fallback": "Group chat recap of the past 24 hours",
+    "hours": "24 hours",
+    "language": "en",
+    "minutes": "24 minutes",
+    "n": 24
+  },
+  {
+    "fallback": "Group chat recap of the past 61 hours",
+    "hours": "61 hours",
+    "language": "en",
+    "minutes": "61 minutes",
+    "n": 61
+  },
+  {
+    "fallback": "過去 0 小時的群組聊天回顧",
+    "hours": "0 小時",
+    "language": "zh-TW",
+    "minutes": "0 分鐘",
+    "n": 0
+  },
+  {
+    "fallback": "過去 1 小時的群組聊天回顧",
+    "hours": "1 小時",
+    "language": "zh-TW",
+    "minutes": "1 分鐘",
+    "n": 1
+  },
+  {
+    "fallback": "過去 2 小時的群組聊天回顧",
+    "hours": "2 小時",
+    "language": "zh-TW",
+    "minutes": "2 分鐘",
+    "n": 2
+  },
+  {
+    "fallback": "過去 5 小時的群組聊天回顧",
+    "hours": "5 小時",
+    "language": "zh-TW",
+    "minutes": "5 分鐘",
+    "n": 5
+  },
+  {
+    "fallback": "過去 6 小時的群組聊天回顧",
+    "hours": "6 小時",
+    "language": "zh-TW",
+    "minutes": "6 分鐘",
+    "n": 6
+  },
+  {
+    "fallback": "過去 12 小時的群組聊天回顧",
+    "hours": "12 小時",
+    "language": "zh-TW",
+    "minutes": "12 分鐘",
+    "n": 12
+  },
+  {
+    "fallback": "過去 24 小時的群組聊天回顧",
+    "hours": "24 小時",
+    "language": "zh-TW",
+    "minutes": "24 分鐘",
+    "n": 24
+  },
+  {
+    "fallback": "過去 61 小時的群組聊天回顧",
+    "hours": "61 小時",
+    "language": "zh-TW",
+    "minutes": "61 分鐘",
+    "n": 61
+  },
+  {
+    "fallback": "过去 0 小时的群组聊天回顾",
+    "hours": "0 小时",
+    "language": "zh-CN",
+    "minutes": "0 分钟",
+    "n": 0
+  },
+  {
+    "fallback": "过去 1 小时的群组聊天回顾",
+    "hours": "1 小时",
+    "language": "zh-CN",
+    "minutes": "1 分钟",
+    "n": 1
+  },
+  {
+    "fallback": "过去 2 小时的群组聊天回顾",
+    "hours": "2 小时",
+    "language": "zh-CN",
+    "minutes": "2 分钟",
+    "n": 2
+  },
+  {
+    "fallback": "过去 5 小时的群组聊天回顾",
+    "hours": "5 小时",
+    "language": "zh-CN",
+    "minutes": "5 分钟",
+    "n": 5
+  },
+  {
+    "fallback": "过去 6 小时的群组聊天回顾",
+    "hours": "6 小时",
+    "language": "zh-CN",
+    "minutes": "6 分钟",
+    "n": 6
+  },
+  {
+    "fallback": "过去 12 小时的群组聊天回顾",
+    "hours": "12 小时",
+    "language": "zh-CN",
+    "minutes": "12 分钟",
+    "n": 12
+  },
+  {
+    "fallback": "过去 24 小时的群组聊天回顾",
+    "hours": "24 小时",
+    "language": "zh-CN",
+    "minutes": "24 分钟",
+    "n": 24
+  },
+  {
+    "fallback": "过去 61 小时的群组聊天回顾",
+    "hours": "61 小时",
+    "language": "zh-CN",
+    "minutes": "61 分钟",
+    "n": 61
+  }
+]

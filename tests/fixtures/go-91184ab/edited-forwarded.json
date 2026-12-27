@@ -1,0 +1,196 @@
+[
+  {
+    "group": "\u003c\u0026\u003e\u2028\u2029end",
+    "input": {
+      "message_id": 1,
+      "from": {
+        "id": 9007199254740993,
+        "first_name": "Ada",
+        "last_name": "Lovelace",
+        "username": "ada"
+      },
+      "date": 1700000000,
+      "chat": {
+        "id": 9007199254740993,
+        "type": "private",
+        "photo": null,
+        "location": null
+      },
+      "text": "  \u003c\u0026\u003e\u2028\u2029end  ",
+      "message_auto_delete_timer_changed": null,
+      "proximity_alert_triggered": null,
+      "voice_chat_scheduled": null,
+      "voice_chat_started": null,
+      "voice_chat_ended": null,
+      "voice_chat_participants_invited": null
+    },
+    "private": "{\"chat_id\":9007199254740993,\"chat_type\":\"private\",\"chat_title\":\"Ada Lovelace\",\"message_id\":1,\"actor_id\":0,\"actor_username\":\"ada\",\"actor_display_name\":\"Ada Lovelace\",\"text\":\"\\u003c\\u0026\\u003e\\u2028\\u2029end\",\"chatted_at\":1700000000000}",
+    "provisional": "\u003c\u0026\u003e\u2028\u2029end"
+  },
+  {
+    "group": "[forwarded from 陳 明]: \u003c\u0026\u003e\u2028\u2029end",
+    "input": {
+      "message_id": 2,
+      "from": {
+        "id": 9007199254740993,
+        "first_name": "Ada",
+        "last_name": "Lovelace",
+        "username": "ada"
+      },
+      "date": 1700000000,
+      "chat": {
+        "id": 9007199254740993,
+        "type": "private",
+        "photo": null,
+        "location": null
+      },
+      "forward_from": {
+        "id": 9223372036854775807,
+        "first_name": "明",
+        "last_name": "陳",
+        "username": "origin"
+      },
+      "text": "  \u003c\u0026\u003e\u2028\u2029end  ",
+      "message_auto_delete_timer_changed": null,
+      "proximity_alert_triggered": null,
+      "voice_chat_scheduled": null,
+      "voice_chat_started": null,
+      "voice_chat_ended": null,
+      "voice_chat_participants_invited": null
+    },
+    "private": "{\"chat_id\":9007199254740993,\"chat_type\":\"private\",\"chat_title\":\"Ada Lovelace\",\"message_id\":2,\"actor_id\":9223372036854775807,\"actor_username\":\"origin\",\"actor_display_name\":\"陳 明\",\"text\":\"\\u003c\\u0026\\u003e\\u2028\\u2029end\",\"chatted_at\":1700000000000}",
+    "provisional": "\u003c\u0026\u003e\u2028\u2029end"
+  },
+  {
+    "group": "[forwarded from Nightly]: \u003c\u0026\u003e\u2028\u2029end",
+    "input": {
+      "message_id": 3,
+      "from": {
+        "id": 9007199254740993,
+        "first_name": "Ada",
+        "last_name": "Lovelace",
+        "username": "ada"
+      },
+      "date": 1700000000,
+      "chat": {
+        "id": 9007199254740993,
+        "type": "private",
+        "photo": null,
+        "location": null
+      },
+      "forward_from_chat": {
+        "id": 0,
+        "type": "",
+        "title": "Nightly",
+        "photo": null,
+        "location": null
+      },
+      "text": "  \u003c\u0026\u003e\u2028\u2029end  ",
+      "message_auto_delete_timer_changed": null,
+      "proximity_alert_triggered": null,
+      "voice_chat_scheduled": null,
+      "voice_chat_started": null,
+      "voice_chat_ended": null,
+      "voice_chat_participants_invited": null
+    },
+    "private": "{\"chat_id\":9007199254740993,\"chat_type\":\"private\",\"chat_title\":\"Ada Lovelace\",\"message_id\":3,\"actor_id\":0,\"actor_username\":\"ada\",\"actor_display_name\":\"Ada Lovelace\",\"text\":\"[forwarded from Nightly]: \\u003c\\u0026\\u003e\\u2028\\u2029end\",\"chatted_at\":1700000000000}",
+    "provisional": "\u003c\u0026\u003e\u2028\u2029end"
+  },
+  {
+    "group": "\u003c\u0026\u003e\u2028\u2029end",
+    "input": {
+      "message_id": 4,
+      "from": {
+        "id": 9007199254740993,
+        "first_name": "Ada",
+        "last_name": "Lovelace",
+        "username": "ada"
+      },
+      "date": 1700000000,
+      "chat": {
+        "id": 9007199254740993,
+        "type": "private",
+        "photo": null,
+        "location": null
+      },
+      "forward_sender_name": "Masked",
+      "text": "  \u003c\u0026\u003e\u2028\u2029end  ",
+      "message_auto_delete_timer_changed": null,
+      "proximity_alert_triggered": null,
+      "voice_chat_scheduled": null,
+      "voice_chat_started": null,
+      "voice_chat_ended": null,
+      "voice_chat_participants_invited": null
+    },
+    "private": "{\"chat_id\":9007199254740993,\"chat_type\":\"private\",\"chat_title\":\"Ada Lovelace\",\"message_id\":4,\"actor_id\":0,\"actor_username\":\"Masked\",\"actor_display_name\":\"Masked\",\"text\":\"\\u003c\\u0026\\u003e\\u2028\\u2029end\",\"chatted_at\":1700000000000}",
+    "provisional": "\u003c\u0026\u003e\u2028\u2029end"
+  },
+  {
+    "group": "[forwarded from Kay]: caption 🧊",
+    "input": {
+      "message_id": 5,
+      "from": {
+        "id": 9007199254740993,
+        "first_name": "Ada",
+        "last_name": "Lovelace",
+        "username": "ada"
+      },
+      "date": 1700000000,
+      "chat": {
+        "id": 9007199254740993,
+        "type": "private",
+        "photo": null,
+        "location": null
+      },
+      "forward_from": {
+        "id": 101,
+        "first_name": "Kay"
+      },
+      "forward_from_chat": {
+        "id": 0,
+        "type": "",
+        "title": "Lab",
+        "photo": null,
+        "location": null
+      },
+      "text": "  \u003c\u0026\u003e\u2028\u2029end  ",
+      "caption": "  caption 🧊  ",
+      "message_auto_delete_timer_changed": null,
+      "proximity_alert_triggered": null,
+      "voice_chat_scheduled": null,
+      "voice_chat_started": null,
+      "voice_chat_ended": null,
+      "voice_chat_participants_invited": null
+    },
+    "private": "{\"chat_id\":9007199254740993,\"chat_type\":\"private\",\"chat_title\":\"Ada Lovelace\",\"message_id\":5,\"actor_id\":101,\"actor_username\":\"\",\"actor_display_name\":\"Kay\",\"text\":\"[forwarded from Lab]: caption 🧊\",\"chatted_at\":1700000000000}",
+    "provisional": "caption 🧊"
+  },
+  {
+    "group": "",
+    "input": {
+      "message_id": 6,
+      "from": {
+        "id": 9007199254740993,
+        "first_name": "Ada",
+        "last_name": "Lovelace",
+        "username": "ada"
+      },
+      "date": 1700000000,
+      "chat": {
+        "id": 9007199254740993,
+        "type": "private",
+        "photo": null,
+        "location": null
+      },
+      "text": " \u2028 \u2029 \t",
+      "message_auto_delete_timer_changed": null,
+      "proximity_alert_triggered": null,
+      "voice_chat_scheduled": null,
+      "voice_chat_started": null,
+      "voice_chat_ended": null,
+      "voice_chat_participants_invited": null
+    },
+    "private": "",
+    "provisional": ""
+  }
+]

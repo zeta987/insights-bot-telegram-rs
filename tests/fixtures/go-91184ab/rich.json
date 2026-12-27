@@ -1,0 +1,1175 @@
+{
+  "commit": "91184ab",
+  "fallback": [
+    {
+      "default": "Default",
+      "expected": "Default",
+      "input": [
+        "  ",
+        "\n"
+      ]
+    },
+    {
+      "default": "Default",
+      "expected": "First Second",
+      "input": [
+        "First",
+        "Second"
+      ]
+    },
+    {
+      "default": "Default",
+      "expected": "🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾",
+      "input": [
+        "🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾"
+      ]
+    },
+    {
+      "default": "Default",
+      "expected": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "input": [
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx [1](https://t.me/c/123/456)"
+      ]
+    },
+    {
+      "default": "Default",
+      "expected": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界",
+      "input": [
+        "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界 **protected text**"
+      ]
+    }
+  ],
+  "packed": [
+    {
+      "condensed": null,
+      "details": [
+        [
+          "a",
+          29942
+        ]
+      ],
+      "expected": [
+        {
+          "bytes": 30000,
+          "end": 30000,
+          "sha256": "f0b85999212b3bd367955196c371af56833a9e0885fd9b7ba6d4add7e013c9e2"
+        }
+      ],
+      "intro": null,
+      "model_info": null,
+      "name": "exact",
+      "notice": null
+    },
+    {
+      "condensed": null,
+      "details": [
+        [
+          "a",
+          29943
+        ]
+      ],
+      "expected": [
+        {
+          "bytes": 30000,
+          "end": 30000,
+          "sha256": "f0b85999212b3bd367955196c371af56833a9e0885fd9b7ba6d4add7e013c9e2"
+        },
+        {
+          "bytes": 59,
+          "end": 30059,
+          "sha256": "8204df2b471d69ca96f9999bd750b18aaf6027b3816b30c9506827c532f14824",
+          "text": "<details><summary>Detailed summary</summary>\n\na\n\n</details>"
+        }
+      ],
+      "intro": null,
+      "model_info": null,
+      "name": "one-over",
+      "notice": null
+    },
+    {
+      "condensed": null,
+      "details": [
+        [
+          "界🧾",
+          6000
+        ]
+      ],
+      "expected": [
+        {
+          "bytes": 30000,
+          "end": 30000,
+          "sha256": "d5f5f43eb0bf0dbb3be1cf63888769e8967ce6cfbc0fb18082edf588c6381417"
+        },
+        {
+          "bytes": 12116,
+          "end": 42116,
+          "sha256": "105258aa70a0d8e7fc0aa73a2a4fb37c9e9edb558829a0637dc5fec0959eb7b7"
+        }
+      ],
+      "intro": null,
+      "model_info": null,
+      "name": "wide-runes",
+      "notice": null
+    },
+    {
+      "condensed": null,
+      "details": null,
+      "expected": [],
+      "intro": null,
+      "model_info": null,
+      "name": "empty",
+      "notice": null
+    },
+    {
+      "condensed": [
+        [
+          "Brief",
+          1
+        ]
+      ],
+      "details": [
+        [
+          "Text",
+          1
+        ]
+      ],
+      "expected": [
+        {
+          "bytes": 209,
+          "end": 209,
+          "sha256": "0c0ecacaa081bc0e03c1d9a4198eb4b586840aba541433b381a088d389500585",
+          "text": "# Header\n\n<details><summary>Condensed summary</summary>\n\nBrief\n\n</details>\n\n> Notice\n\n<details><summary>Detailed summary</summary>\n\nText\n\n</details>\n\n<details><summary>Model info</summary>\n\n- Model\n\n</details>"
+        }
+      ],
+      "intro": [
+        [
+          "# Header",
+          1
+        ]
+      ],
+      "model_info": [
+        [
+          "- Model",
+          1
+        ]
+      ],
+      "name": "short",
+      "notice": [
+        [
+          "> Notice",
+          1
+        ]
+      ]
+    },
+    {
+      "condensed": null,
+      "details": [
+        [
+          "🧾",
+          2
+        ]
+      ],
+      "expected": [
+        {
+          "bytes": 29937,
+          "end": 29937,
+          "sha256": "f2b754eece824b5a3a64d6299ff0af1634c3c3bee51baadc8cf51ae4f396a647"
+        },
+        {
+          "bytes": 66,
+          "end": 30003,
+          "sha256": "4bbeae0dee67ee78c4a75582b25525ddc0eb5ebb0d4127a5917ca3818b090a50",
+          "text": "<details><summary>Detailed summary</summary>\n\n🧾🧾\n\n</details>"
+        }
+      ],
+      "intro": [
+        [
+          "a",
+          29937
+        ]
+      ],
+      "model_info": null,
+      "name": "near-end",
+      "notice": null
+    },
+    {
+      "condensed": null,
+      "details": [
+        [
+          "a",
+          29924
+        ],
+        [
+          " [1](https://t.me/c/123/456)",
+          1
+        ],
+        [
+          "b",
+          20
+        ]
+      ],
+      "expected": [
+        {
+          "bytes": 29990,
+          "end": 29990,
+          "sha256": "76e4e9cfa1e75af043037034370afe253062c259535a2b0faeb770f934835cb8"
+        },
+        {
+          "bytes": 105,
+          "end": 30095,
+          "sha256": "3a42e209074477c51f4ee09cb5f764226cc04795a518b7a15cf4e3faa88fa5b2",
+          "text": "<details><summary>Detailed summary</summary>\n\n[1](https://t.me/c/123/456)bbbbbbbbbbbbbbbbbbbb\n\n</details>"
+        }
+      ],
+      "intro": [
+        [
+          "摘要",
+          1
+        ]
+      ],
+      "model_info": null,
+      "name": "citation",
+      "notice": null
+    },
+    {
+      "condensed": null,
+      "details": [
+        [
+          "## 主題\n\n- 這是完整的段落。 [1](https://t.me/c/123/456)\n\n",
+          700
+        ],
+        [
+          "END",
+          1
+        ]
+      ],
+      "expected": [
+        {
+          "bytes": 29946,
+          "end": 29946,
+          "sha256": "6d980b7398ab74fd429a06b99ab70fb3eea03f8bbd143e282a8311446e210008"
+        },
+        {
+          "bytes": 17140,
+          "end": 47086,
+          "sha256": "664eda62d88f3c77fc6fc69883a3fb61c7f6a094cc3ffd4dbd553952caab1aca"
+        }
+      ],
+      "intro": [
+        [
+          "摘要",
+          1
+        ]
+      ],
+      "model_info": [
+        [
+          "- Model",
+          1
+        ]
+      ],
+      "name": "long-cjk",
+      "notice": null
+    },
+    {
+      "condensed": [
+        [
+          "界",
+          10100
+        ]
+      ],
+      "details": [
+        [
+          "Body",
+          1
+        ]
+      ],
+      "expected": [
+        {
+          "bytes": 30000,
+          "end": 30000,
+          "sha256": "60b1e50f27fcc3d36486cd02bbbead1a4b4a55fd719ba3794ab6ddc0f5a21ebf"
+        },
+        {
+          "bytes": 550,
+          "end": 30550,
+          "sha256": "38c442b11a3eb77753aa6e7cfdff6d2db243367da68ab5a0f4af99a45d935732"
+        }
+      ],
+      "intro": [
+        [
+          "Title",
+          1
+        ]
+      ],
+      "model_info": [
+        [
+          "- Model",
+          1
+        ]
+      ],
+      "name": "condensed",
+      "notice": null
+    },
+    {
+      "condensed": null,
+      "details": [
+        [
+          "x",
+          29942
+        ]
+      ],
+      "expected": [
+        {
+          "bytes": 30000,
+          "end": 30000,
+          "sha256": "69046e2ba96fafd42b220d1bdd2ffdf6b0ec5c1e28daebbed4271e43e8984465"
+        },
+        {
+          "bytes": 59,
+          "end": 30059,
+          "sha256": "6278cb139bf7e4815299cff4c01732b3e9d7f1bb173c44138c9efdf82a542c00",
+          "text": "<details><summary>Model info</summary>\n\n- Model\n\n</details>"
+        }
+      ],
+      "intro": null,
+      "model_info": [
+        [
+          "- Model",
+          1
+        ]
+      ],
+      "name": "model-own-part",
+      "notice": null
+    },
+    {
+      "condensed": null,
+      "details": [
+        [
+          "Body",
+          1
+        ]
+      ],
+      "expected": [
+        {
+          "bytes": 30000,
+          "end": 30000,
+          "sha256": "b21e9c4ed22e242bc8668dddf7a1e37955e8d164530eb23ce91cb62b4abf9d3b"
+        },
+        {
+          "bytes": 67,
+          "end": 30067,
+          "sha256": "584f7260c5819688e9f57b92f5a72e57888447063994250aede330040a8f0e12",
+          "text": "濃\n\n<details><summary>Detailed summary</summary>\n\nBody\n\n</details>"
+        }
+      ],
+      "intro": [
+        [
+          "濃",
+          10001
+        ]
+      ],
+      "model_info": null,
+      "name": "oversized-intro",
+      "notice": null
+    }
+  ],
+  "plain": [
+    {
+      "expected": "First\n\nSecond\nThird",
+      "input": "First  \r\n \n\n\nSecond\t\rThird",
+      "limit": 32,
+      "parts": [
+        "First\n\nSecond\nThird"
+      ]
+    },
+    {
+      "expected": "X\n\nbody</DETAILS>\nnext",
+      "input": "<DETAILS><SUMMARY>X</SUMMARY>body</DETAILS>\rnext",
+      "limit": 32,
+      "parts": [
+        "X\n\nbody</DETAILS>\nnext"
+      ]
+    },
+    {
+      "expected": "Intro\n\nDetail\n\nworker_pool 1 (https://t.me/c/123/456)",
+      "input": "# Intro\n\n<details><summary>Detail</summary>\n\nworker_pool [1](https://t.me/c/123/456)\n\n</details>\n\n<tg-button-row align=\"left\">\n<tg-button type=\"callback_data\" data=\"rl:tok_part_1:zh-TW\">🔄 繁體中文</tg-button>\n</tg-button-row>",
+      "limit": 32,
+      "parts": [
+        "Intro\n\nDetail\n\nworker_pool",
+        "1 (https://t.me/c/123/456)"
+      ]
+    },
+    {
+      "expected": "metric_a\n\nKeep me",
+      "input": "metric_a <tg-button data=\"rl:tok_2:en\">English</tg-button>\n\n<tg-button-row>Keep me",
+      "limit": 32,
+      "parts": [
+        "metric_a\n\nKeep me"
+      ]
+    },
+    {
+      "expected": "Ada(QA)\n\nReady\n\n1 (https://example.invalid/a)",
+      "input": "_[Ada\\(QA\\)](tg://user?id=42)_\n\n> **Ready**\n\n1 (https://example.invalid/a)",
+      "limit": 32,
+      "parts": [
+        "Ada(QA)\n\nReady",
+        "1 (https://example.invalid/a)"
+      ]
+    },
+    {
+      "expected": "🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾",
+      "input": "🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾",
+      "limit": 32,
+      "parts": [
+        "🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾🧾",
+        "🧾"
+      ]
+    }
+  ],
+  "summaries": [
+    {
+      "automatic": false,
+      "condensed_summary": "**濃縮總結**：🤖 進度 <b>完成</b> [link](https://example.invalid)",
+      "condensed_trace": {
+        "generation": {
+          "primaryModel": "alpha-xhigh",
+          "primaryUsedModel": "alpha",
+          "primaryFailed": false,
+          "primaryFailureReason": "",
+          "backupModel": "",
+          "backupUsed": false,
+          "backupRequestedModel": "",
+          "backupUsedModel": "",
+          "backupSucceeded": false,
+          "backupFailureReason": ""
+        },
+        "check": {
+          "generation": {
+            "primaryModel": "standby-check",
+            "primaryUsedModel": "",
+            "primaryFailed": false,
+            "primaryFailureReason": "",
+            "backupModel": "",
+            "backupUsed": false,
+            "backupRequestedModel": "",
+            "backupUsedModel": "",
+            "backupSucceeded": false,
+            "backupFailureReason": ""
+          },
+          "attempted": false,
+          "succeeded": false,
+          "failureReason": ""
+        }
+      },
+      "details": [
+        "## Notes\n\nOne [1](https://t.me/c/123/45)",
+        "Two 🧾"
+      ],
+      "expected": [
+        "# Chat recap: Release \\[A\\]\n\n_[Ada \\(QA\\)](tg://user?id=42) requested a **1-hour** recap_\n\n<details><summary>Condensed summary</summary>\n\n進度 完成 link\n\n</details>\n\n<details><summary>Detailed summary</summary>\n\n## Notes\n\nOne [1](https://t.me/c/123/45)\n\nTwo 🧾\n\n</details>\n\n<details><summary>Model info</summary>\n\n- Condensed summary: alpha\\-xhigh\n- Detailed summary: beta\\-high, beta\\-preview, delta\\-low\n- Translation model: first\\-translator, second\n- Check model: proof\\.v2, third\\_check\n- Reused recaps: 3 (newest ends 2 h 15 min ago); new messages summarized: 42\n\n</details>"
+      ],
+      "general_group_notice": false,
+      "hours": 1,
+      "initiator_name": "Ada (QA)",
+      "initiator_user_id": 42,
+      "language": "en",
+      "name": "manual-en",
+      "recap_trace": {
+        "generation": {
+          "primaryModel": "beta-high",
+          "primaryUsedModel": "beta, beta-preview, beta",
+          "primaryFailed": false,
+          "primaryFailureReason": "",
+          "backupModel": "delta-high, delta-low",
+          "backupUsed": true,
+          "backupRequestedModel": "delta-low",
+          "backupUsedModel": "delta",
+          "backupSucceeded": true,
+          "backupFailureReason": ""
+        }
+      },
+      "reuse": {
+        "age_seconds": 8120,
+        "reused_recaps": 3,
+        "summarized_messages": 42
+      },
+      "subscription_chat_title": "",
+      "title": " 【 Release [A] 】 ",
+      "translation_traces": [
+        {
+          "generation": {
+            "primaryModel": "",
+            "primaryUsedModel": "first-translator",
+            "primaryFailed": false,
+            "primaryFailureReason": "",
+            "backupModel": "",
+            "backupUsed": false,
+            "backupRequestedModel": "",
+            "backupUsedModel": "",
+            "backupSucceeded": false,
+            "backupFailureReason": ""
+          },
+          "check": {
+            "generation": {
+              "primaryModel": "",
+              "primaryUsedModel": "proof.v2",
+              "primaryFailed": false,
+              "primaryFailureReason": "",
+              "backupModel": "",
+              "backupUsed": false,
+              "backupRequestedModel": "",
+              "backupUsedModel": "",
+              "backupSucceeded": false,
+              "backupFailureReason": ""
+            },
+            "attempted": true,
+            "succeeded": true,
+            "failureReason": ""
+          }
+        },
+        {
+          "generation": {
+            "primaryModel": "",
+            "primaryUsedModel": "second, first-translator",
+            "primaryFailed": false,
+            "primaryFailureReason": "",
+            "backupModel": "",
+            "backupUsed": false,
+            "backupRequestedModel": "",
+            "backupUsedModel": "",
+            "backupSucceeded": false,
+            "backupFailureReason": ""
+          },
+          "check": {
+            "generation": {
+              "primaryModel": "",
+              "primaryUsedModel": "proof.v2, third_check",
+              "primaryFailed": false,
+              "primaryFailureReason": "",
+              "backupModel": "",
+              "backupUsed": false,
+              "backupRequestedModel": "",
+              "backupUsedModel": "",
+              "backupSucceeded": false,
+              "backupFailureReason": ""
+            },
+            "attempted": true,
+            "succeeded": true,
+            "failureReason": ""
+          }
+        }
+      ]
+    },
+    {
+      "automatic": true,
+      "condensed_summary": "Condensed summary: keep this English text",
+      "condensed_trace": null,
+      "details": [
+        "## 詳細\n\n- item"
+      ],
+      "expected": [
+        "# Chat recap\n\n_Automatic **4-hour** recap_\n\n> 📬 This is the scheduled chat recap of **Ops \\(A\\) \\[B\\]** that you subscribed to.\n\n<details><summary>Condensed summary</summary>\n\nCondensed summary: keep this English text\n\n</details>\n\n> 💡 Message links are not available for basic groups yet; upgrade the group to a supergroup to enable them.\n\n<details><summary>Detailed summary</summary>\n\n## 詳細\n\n- item\n\n</details>\n\n<details><summary>Model info</summary>\n\n- Condensed summary: Unavailable\n- Detailed summary: Unavailable\n- Check model: Unavailable\n\n</details>"
+      ],
+      "general_group_notice": true,
+      "hours": 4,
+      "initiator_name": "",
+      "initiator_user_id": 0,
+      "language": "en",
+      "name": "subscription-en",
+      "recap_trace": null,
+      "reuse": null,
+      "subscription_chat_title": "Ops (A) [B]",
+      "title": " 【 】 ",
+      "translation_traces": null
+    },
+    {
+      "automatic": false,
+      "condensed_summary": "浓缩总结: 短文",
+      "condensed_trace": {
+        "generation": {
+          "primaryModel": "",
+          "primaryUsedModel": "",
+          "primaryFailed": true,
+          "primaryFailureReason": "",
+          "backupModel": "",
+          "backupUsed": false,
+          "backupRequestedModel": "",
+          "backupUsedModel": "",
+          "backupSucceeded": false,
+          "backupFailureReason": ""
+        },
+        "check": {
+          "generation": {
+            "primaryModel": "",
+            "primaryUsedModel": "",
+            "primaryFailed": false,
+            "primaryFailureReason": "",
+            "backupModel": "",
+            "backupUsed": false,
+            "backupRequestedModel": "",
+            "backupUsedModel": "",
+            "backupSucceeded": false,
+            "backupFailureReason": ""
+          },
+          "attempted": false,
+          "succeeded": false,
+          "failureReason": ""
+        }
+      },
+      "details": [],
+      "expected": [
+        "# Chat recap: 【A】【B】\n\n_Requested by [Unknown user](tg://user?id=7)_\n\n<details><summary>Condensed summary</summary>\n\n短文\n\n</details>\n\n<details><summary>Model info</summary>\n\n- Condensed summary: Unavailable\n- Detailed summary: delta\n- Check model: Not configured\n\n</details>"
+      ],
+      "general_group_notice": false,
+      "hours": 0,
+      "initiator_name": "",
+      "initiator_user_id": 7,
+      "language": "en",
+      "name": "unknown-en",
+      "recap_trace": {
+        "generation": {
+          "primaryModel": "",
+          "primaryUsedModel": "",
+          "primaryFailed": true,
+          "primaryFailureReason": "",
+          "backupModel": "delta-low, delta-high",
+          "backupUsed": true,
+          "backupRequestedModel": "",
+          "backupUsedModel": "delta",
+          "backupSucceeded": true,
+          "backupFailureReason": ""
+        }
+      },
+      "reuse": null,
+      "subscription_chat_title": "",
+      "title": "【A】【B】",
+      "translation_traces": null
+    },
+    {
+      "automatic": false,
+      "condensed_summary": "**濃縮總結**：🤖 進度 <b>完成</b> [link](https://example.invalid)",
+      "condensed_trace": {
+        "generation": {
+          "primaryModel": "alpha-xhigh",
+          "primaryUsedModel": "alpha",
+          "primaryFailed": false,
+          "primaryFailureReason": "",
+          "backupModel": "",
+          "backupUsed": false,
+          "backupRequestedModel": "",
+          "backupUsedModel": "",
+          "backupSucceeded": false,
+          "backupFailureReason": ""
+        },
+        "check": {
+          "generation": {
+            "primaryModel": "standby-check",
+            "primaryUsedModel": "",
+            "primaryFailed": false,
+            "primaryFailureReason": "",
+            "backupModel": "",
+            "backupUsed": false,
+            "backupRequestedModel": "",
+            "backupUsedModel": "",
+            "backupSucceeded": false,
+            "backupFailureReason": ""
+          },
+          "attempted": false,
+          "succeeded": false,
+          "failureReason": ""
+        }
+      },
+      "details": [
+        "## Notes\n\nOne [1](https://t.me/c/123/45)",
+        "Two 🧾"
+      ],
+      "expected": [
+        "# 【Release \\[A\\]】聊天回顧\n\n_使用者 [Ada \\(QA\\)](tg://user?id=42) 發起 **1 小時**總結_\n\n<details><summary>濃縮總結</summary>\n\n進度 完成 link\n\n</details>\n\n<details><summary>詳細總結</summary>\n\n## Notes\n\nOne [1](https://t.me/c/123/45)\n\nTwo 🧾\n\n</details>\n\n<details><summary>模型資訊</summary>\n\n- 濃縮總結：alpha\\-xhigh\n- 詳細總結：beta\\-high、beta\\-preview、delta\\-low\n- 翻譯模型：first\\-translator、second\n- 校對模型：proof\\.v2、third\\_check\n- 沿用回顧：3 份（最近一份涵蓋到 2 小時 15 分鐘前），另摘要 42 則訊息\n\n</details>"
+      ],
+      "general_group_notice": false,
+      "hours": 1,
+      "initiator_name": "Ada (QA)",
+      "initiator_user_id": 42,
+      "language": "zh-TW",
+      "name": "manual-zh-TW",
+      "recap_trace": {
+        "generation": {
+          "primaryModel": "beta-high",
+          "primaryUsedModel": "beta, beta-preview, beta",
+          "primaryFailed": false,
+          "primaryFailureReason": "",
+          "backupModel": "delta-high, delta-low",
+          "backupUsed": true,
+          "backupRequestedModel": "delta-low",
+          "backupUsedModel": "delta",
+          "backupSucceeded": true,
+          "backupFailureReason": ""
+        }
+      },
+      "reuse": {
+        "age_seconds": 8120,
+        "reused_recaps": 3,
+        "summarized_messages": 42
+      },
+      "subscription_chat_title": "",
+      "title": " 【 Release [A] 】 ",
+      "translation_traces": [
+        {
+          "generation": {
+            "primaryModel": "",
+            "primaryUsedModel": "first-translator",
+            "primaryFailed": false,
+            "primaryFailureReason": "",
+            "backupModel": "",
+            "backupUsed": false,
+            "backupRequestedModel": "",
+            "backupUsedModel": "",
+            "backupSucceeded": false,
+            "backupFailureReason": ""
+          },
+          "check": {
+            "generation": {
+              "primaryModel": "",
+              "primaryUsedModel": "proof.v2",
+              "primaryFailed": false,
+              "primaryFailureReason": "",
+              "backupModel": "",
+              "backupUsed": false,
+              "backupRequestedModel": "",
+              "backupUsedModel": "",
+              "backupSucceeded": false,
+              "backupFailureReason": ""
+            },
+            "attempted": true,
+            "succeeded": true,
+            "failureReason": ""
+          }
+        },
+        {
+          "generation": {
+            "primaryModel": "",
+            "primaryUsedModel": "second, first-translator",
+            "primaryFailed": false,
+            "primaryFailureReason": "",
+            "backupModel": "",
+            "backupUsed": false,
+            "backupRequestedModel": "",
+            "backupUsedModel": "",
+            "backupSucceeded": false,
+            "backupFailureReason": ""
+          },
+          "check": {
+            "generation": {
+              "primaryModel": "",
+              "primaryUsedModel": "proof.v2, third_check",
+              "primaryFailed": false,
+              "primaryFailureReason": "",
+              "backupModel": "",
+              "backupUsed": false,
+              "backupRequestedModel": "",
+              "backupUsedModel": "",
+              "backupSucceeded": false,
+              "backupFailureReason": ""
+            },
+            "attempted": true,
+            "succeeded": true,
+            "failureReason": ""
+          }
+        }
+      ]
+    },
+    {
+      "automatic": true,
+      "condensed_summary": "Condensed summary: keep this English text",
+      "condensed_trace": null,
+      "details": [
+        "## 詳細\n\n- item"
+      ],
+      "expected": [
+        "# 聊天回顧\n\n_自動產生 **4 小時**總結_\n\n> 📬 這是你訂閱的 **Ops \\(A\\) \\[B\\]** 群組定時聊天回顧。\n\n<details><summary>濃縮總結</summary>\n\nCondensed summary: keep this English text\n\n</details>\n\n> 💡 一般群組暫時無法提供原訊息連結；升級為超級群組後即可啟用。\n\n<details><summary>詳細總結</summary>\n\n## 詳細\n\n- item\n\n</details>\n\n<details><summary>模型資訊</summary>\n\n- 濃縮總結：無法取得\n- 詳細總結：無法取得\n- 校對模型：無法取得\n\n</details>"
+      ],
+      "general_group_notice": true,
+      "hours": 4,
+      "initiator_name": "",
+      "initiator_user_id": 0,
+      "language": "zh-TW",
+      "name": "subscription-zh-TW",
+      "recap_trace": null,
+      "reuse": null,
+      "subscription_chat_title": "Ops (A) [B]",
+      "title": " 【 】 ",
+      "translation_traces": null
+    },
+    {
+      "automatic": false,
+      "condensed_summary": "浓缩总结: 短文",
+      "condensed_trace": {
+        "generation": {
+          "primaryModel": "",
+          "primaryUsedModel": "",
+          "primaryFailed": true,
+          "primaryFailureReason": "",
+          "backupModel": "",
+          "backupUsed": false,
+          "backupRequestedModel": "",
+          "backupUsedModel": "",
+          "backupSucceeded": false,
+          "backupFailureReason": ""
+        },
+        "check": {
+          "generation": {
+            "primaryModel": "",
+            "primaryUsedModel": "",
+            "primaryFailed": false,
+            "primaryFailureReason": "",
+            "backupModel": "",
+            "backupUsed": false,
+            "backupRequestedModel": "",
+            "backupUsedModel": "",
+            "backupSucceeded": false,
+            "backupFailureReason": ""
+          },
+          "attempted": false,
+          "succeeded": false,
+          "failureReason": ""
+        }
+      },
+      "details": [],
+      "expected": [
+        "# 【【A】【B】】聊天回顧\n\n_由使用者 [未知使用者](tg://user?id=7) 發起_\n\n<details><summary>濃縮總結</summary>\n\n短文\n\n</details>\n\n<details><summary>模型資訊</summary>\n\n- 濃縮總結：無法取得\n- 詳細總結：delta\n- 校對模型：未設定\n\n</details>"
+      ],
+      "general_group_notice": false,
+      "hours": 0,
+      "initiator_name": "",
+      "initiator_user_id": 7,
+      "language": "zh-TW",
+      "name": "unknown-zh-TW",
+      "recap_trace": {
+        "generation": {
+          "primaryModel": "",
+          "primaryUsedModel": "",
+          "primaryFailed": true,
+          "primaryFailureReason": "",
+          "backupModel": "delta-low, delta-high",
+          "backupUsed": true,
+          "backupRequestedModel": "",
+          "backupUsedModel": "delta",
+          "backupSucceeded": true,
+          "backupFailureReason": ""
+        }
+      },
+      "reuse": null,
+      "subscription_chat_title": "",
+      "title": "【A】【B】",
+      "translation_traces": null
+    },
+    {
+      "automatic": false,
+      "condensed_summary": "**濃縮總結**：🤖 進度 <b>完成</b> [link](https://example.invalid)",
+      "condensed_trace": {
+        "generation": {
+          "primaryModel": "alpha-xhigh",
+          "primaryUsedModel": "alpha",
+          "primaryFailed": false,
+          "primaryFailureReason": "",
+          "backupModel": "",
+          "backupUsed": false,
+          "backupRequestedModel": "",
+          "backupUsedModel": "",
+          "backupSucceeded": false,
+          "backupFailureReason": ""
+        },
+        "check": {
+          "generation": {
+            "primaryModel": "standby-check",
+            "primaryUsedModel": "",
+            "primaryFailed": false,
+            "primaryFailureReason": "",
+            "backupModel": "",
+            "backupUsed": false,
+            "backupRequestedModel": "",
+            "backupUsedModel": "",
+            "backupSucceeded": false,
+            "backupFailureReason": ""
+          },
+          "attempted": false,
+          "succeeded": false,
+          "failureReason": ""
+        }
+      },
+      "details": [
+        "## Notes\n\nOne [1](https://t.me/c/123/45)",
+        "Two 🧾"
+      ],
+      "expected": [
+        "# 【Release \\[A\\]】聊天回顾\n\n_用户 [Ada \\(QA\\)](tg://user?id=42) 发起 **1 小时**总结_\n\n<details><summary>浓缩总结</summary>\n\n進度 完成 link\n\n</details>\n\n<details><summary>详细总结</summary>\n\n## Notes\n\nOne [1](https://t.me/c/123/45)\n\nTwo 🧾\n\n</details>\n\n<details><summary>模型信息</summary>\n\n- 浓缩总结：alpha\\-xhigh\n- 详细总结：beta\\-high、beta\\-preview、delta\\-low\n- 翻译模型：first\\-translator、second\n- 校对模型：proof\\.v2、third\\_check\n- 沿用回顾：3 份（最近一份涵盖到 2 小时 15 分前），另摘要 42 条消息\n\n</details>"
+      ],
+      "general_group_notice": false,
+      "hours": 1,
+      "initiator_name": "Ada (QA)",
+      "initiator_user_id": 42,
+      "language": "zh-CN",
+      "name": "manual-zh-CN",
+      "recap_trace": {
+        "generation": {
+          "primaryModel": "beta-high",
+          "primaryUsedModel": "beta, beta-preview, beta",
+          "primaryFailed": false,
+          "primaryFailureReason": "",
+          "backupModel": "delta-high, delta-low",
+          "backupUsed": true,
+          "backupRequestedModel": "delta-low",
+          "backupUsedModel": "delta",
+          "backupSucceeded": true,
+          "backupFailureReason": ""
+        }
+      },
+      "reuse": {
+        "age_seconds": 8120,
+        "reused_recaps": 3,
+        "summarized_messages": 42
+      },
+      "subscription_chat_title": "",
+      "title": " 【 Release [A] 】 ",
+      "translation_traces": [
+        {
+          "generation": {
+            "primaryModel": "",
+            "primaryUsedModel": "first-translator",
+            "primaryFailed": false,
+            "primaryFailureReason": "",
+            "backupModel": "",
+            "backupUsed": false,
+            "backupRequestedModel": "",
+            "backupUsedModel": "",
+            "backupSucceeded": false,
+            "backupFailureReason": ""
+          },
+          "check": {
+            "generation": {
+              "primaryModel": "",
+              "primaryUsedModel": "proof.v2",
+              "primaryFailed": false,
+              "primaryFailureReason": "",
+              "backupModel": "",
+              "backupUsed": false,
+              "backupRequestedModel": "",
+              "backupUsedModel": "",
+              "backupSucceeded": false,
+              "backupFailureReason": ""
+            },
+            "attempted": true,
+            "succeeded": true,
+            "failureReason": ""
+          }
+        },
+        {
+          "generation": {
+            "primaryModel": "",
+            "primaryUsedModel": "second, first-translator",
+            "primaryFailed": false,
+            "primaryFailureReason": "",
+            "backupModel": "",
+            "backupUsed": false,
+            "backupRequestedModel": "",
+            "backupUsedModel": "",
+            "backupSucceeded": false,
+            "backupFailureReason": ""
+          },
+          "check": {
+            "generation": {
+              "primaryModel": "",
+              "primaryUsedModel": "proof.v2, third_check",
+              "primaryFailed": false,
+              "primaryFailureReason": "",
+              "backupModel": "",
+              "backupUsed": false,
+              "backupRequestedModel": "",
+              "backupUsedModel": "",
+              "backupSucceeded": false,
+              "backupFailureReason": ""
+            },
+            "attempted": true,
+            "succeeded": true,
+            "failureReason": ""
+          }
+        }
+      ]
+    },
+    {
+      "automatic": true,
+      "condensed_summary": "Condensed summary: keep this English text",
+      "condensed_trace": null,
+      "details": [
+        "## 詳細\n\n- item"
+      ],
+      "expected": [
+        "# 聊天回顾\n\n_自动生成 **4 小时**总结_\n\n> 📬 这是你订阅的 **Ops \\(A\\) \\[B\\]** 群组定时聊天回顾。\n\n<details><summary>浓缩总结</summary>\n\nCondensed summary: keep this English text\n\n</details>\n\n> 💡 普通群组来源暂时不显示原消息引用；升级为超级群组后即可创建链接。\n\n<details><summary>详细总结</summary>\n\n## 詳細\n\n- item\n\n</details>\n\n<details><summary>模型信息</summary>\n\n- 浓缩总结：信息不可用\n- 详细总结：信息不可用\n- 校对模型：信息不可用\n\n</details>"
+      ],
+      "general_group_notice": true,
+      "hours": 4,
+      "initiator_name": "",
+      "initiator_user_id": 0,
+      "language": "zh-CN",
+      "name": "subscription-zh-CN",
+      "recap_trace": null,
+      "reuse": null,
+      "subscription_chat_title": "Ops (A) [B]",
+      "title": " 【 】 ",
+      "translation_traces": null
+    },
+    {
+      "automatic": false,
+      "condensed_summary": "浓缩总结: 短文",
+      "condensed_trace": {
+        "generation": {
+          "primaryModel": "",
+          "primaryUsedModel": "",
+          "primaryFailed": true,
+          "primaryFailureReason": "",
+          "backupModel": "",
+          "backupUsed": false,
+          "backupRequestedModel": "",
+          "backupUsedModel": "",
+          "backupSucceeded": false,
+          "backupFailureReason": ""
+        },
+        "check": {
+          "generation": {
+            "primaryModel": "",
+            "primaryUsedModel": "",
+            "primaryFailed": false,
+            "primaryFailureReason": "",
+            "backupModel": "",
+            "backupUsed": false,
+            "backupRequestedModel": "",
+            "backupUsedModel": "",
+            "backupSucceeded": false,
+            "backupFailureReason": ""
+          },
+          "attempted": false,
+          "succeeded": false,
+          "failureReason": ""
+        }
+      },
+      "details": [],
+      "expected": [
+        "# 【【A】【B】】聊天回顾\n\n_由用户 [未知用户](tg://user?id=7) 发起_\n\n<details><summary>浓缩总结</summary>\n\n短文\n\n</details>\n\n<details><summary>模型信息</summary>\n\n- 浓缩总结：信息不可用\n- 详细总结：delta\n- 校对模型：未设置\n\n</details>"
+      ],
+      "general_group_notice": false,
+      "hours": 0,
+      "initiator_name": "",
+      "initiator_user_id": 7,
+      "language": "zh-CN",
+      "name": "unknown-zh-CN",
+      "recap_trace": {
+        "generation": {
+          "primaryModel": "",
+          "primaryUsedModel": "",
+          "primaryFailed": true,
+          "primaryFailureReason": "",
+          "backupModel": "delta-low, delta-high",
+          "backupUsed": true,
+          "backupRequestedModel": "",
+          "backupUsedModel": "delta",
+          "backupSucceeded": true,
+          "backupFailureReason": ""
+        }
+      },
+      "reuse": null,
+      "subscription_chat_title": "",
+      "title": "【A】【B】",
+      "translation_traces": null
+    },
+    {
+      "automatic": true,
+      "condensed_summary": "",
+      "condensed_trace": {
+        "generation": {
+          "primaryModel": "",
+          "primaryUsedModel": "",
+          "primaryFailed": true,
+          "primaryFailureReason": "",
+          "backupModel": "",
+          "backupUsed": true,
+          "backupRequestedModel": "cond-high",
+          "backupUsedModel": "cond",
+          "backupSucceeded": false,
+          "backupFailureReason": ""
+        },
+        "check": {
+          "generation": {
+            "primaryModel": "",
+            "primaryUsedModel": "repair",
+            "primaryFailed": false,
+            "primaryFailureReason": "",
+            "backupModel": "",
+            "backupUsed": false,
+            "backupRequestedModel": "",
+            "backupUsedModel": "",
+            "backupSucceeded": false,
+            "backupFailureReason": ""
+          },
+          "attempted": true,
+          "succeeded": true,
+          "failureReason": ""
+        }
+      },
+      "details": [
+        "",
+        "  \n"
+      ],
+      "expected": [
+        "# Chat recap: 【A【B】】\n\n_Created automatically_\n\n<details><summary>Model info</summary>\n\n- Condensed summary: cond\\-high\n- Detailed summary: Unavailable\n- Translation model: Unavailable\n- Check model: repair\n- Reused recaps: 1 (newest ends just now); no new messages to summarize\n\n</details>"
+      ],
+      "general_group_notice": false,
+      "hours": 0,
+      "initiator_name": "",
+      "initiator_user_id": 0,
+      "language": "en",
+      "name": "repair-and-failed-translation",
+      "recap_trace": null,
+      "reuse": {
+        "age_seconds": 30,
+        "reused_recaps": 1,
+        "summarized_messages": 0
+      },
+      "subscription_chat_title": "",
+      "title": "【A【B】】",
+      "translation_traces": [
+        null,
+        {
+          "generation": {
+            "primaryModel": "",
+            "primaryUsedModel": "",
+            "primaryFailed": true,
+            "primaryFailureReason": "",
+            "backupModel": "",
+            "backupUsed": true,
+            "backupRequestedModel": "",
+            "backupUsedModel": "",
+            "backupSucceeded": false,
+            "backupFailureReason": ""
+          },
+          "check": {
+            "generation": {
+              "primaryModel": "failed",
+              "primaryUsedModel": "",
+              "primaryFailed": true,
+              "primaryFailureReason": "",
+              "backupModel": "",
+              "backupUsed": false,
+              "backupRequestedModel": "",
+              "backupUsedModel": "",
+              "backupSucceeded": false,
+              "backupFailureReason": ""
+            },
+            "attempted": true,
+            "succeeded": false,
+            "failureReason": ""
+          }
+        }
+      ]
+    }
+  ]
+}

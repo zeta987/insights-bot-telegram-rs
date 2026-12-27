@@ -1,0 +1,233 @@
+{
+  "cases": [
+    {
+      "canonical": "en",
+      "input": "en",
+      "native": "English",
+      "prompt": "English",
+      "supported": true
+    },
+    {
+      "canonical": "zh-TW",
+      "input": "zh-TW",
+      "native": "繁體中文",
+      "prompt": "Traditional Chinese (Taiwan)",
+      "supported": true
+    },
+    {
+      "canonical": "zh-CN",
+      "input": "zh-CN",
+      "native": "简体中文",
+      "prompt": "Simplified Chinese",
+      "supported": true
+    },
+    {
+      "canonical": "zh-TW",
+      "input": "zh-Hant",
+      "native": "zh-Hant",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-CN",
+      "input": "zh-Hans",
+      "native": "zh-Hans",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-TW",
+      "input": "zh-tw",
+      "native": "zh-tw",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-CN",
+      "input": "zh-cn",
+      "native": "zh-cn",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-TW",
+      "input": "zh_TW",
+      "native": "zh_TW",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-TW",
+      "input": "zh-hk",
+      "native": "zh-hk",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-TW",
+      "input": "zh-HK",
+      "native": "zh-HK",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-TW",
+      "input": "zh-mo",
+      "native": "zh-mo",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-TW",
+      "input": "zh-Hant-TW",
+      "native": "zh-Hant-TW",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-TW",
+      "input": "zh_hANT_HK",
+      "native": "zh_hANT_HK",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-TW",
+      "input": " zh-hant ",
+      "native": " zh-hant ",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-CN",
+      "input": "zh",
+      "native": "zh",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-CN",
+      "input": "ZH",
+      "native": "ZH",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-CN",
+      "input": "zh-hans",
+      "native": "zh-hans",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-TW",
+      "input": "zh-hant",
+      "native": "zh-hant",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-CN",
+      "input": "zh-sg",
+      "native": "zh-sg",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-CN",
+      "input": "zh-hans-cn",
+      "native": "zh-hans-cn",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "en",
+      "input": "",
+      "native": "",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "en",
+      "input": "EN",
+      "native": "EN",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "en",
+      "input": "en-US",
+      "native": "en-US",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "en",
+      "input": "ru",
+      "native": "ru",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "en",
+      "input": "ja",
+      "native": "ja",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "en",
+      "input": "zh-my",
+      "native": "zh-my",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "en",
+      "input": "zhx",
+      "native": "zhx",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "en",
+      "input": "zh-tw-tw",
+      "native": "zh-tw-tw",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "en",
+      "input": "zh-HK-en",
+      "native": "zh-HK-en",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-TW",
+      "input": "zh-hant-",
+      "native": "zh-hant-",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-CN",
+      "input": "zh-Hans-abc",
+      "native": "zh-Hans-abc",
+      "prompt": "English",
+      "supported": false
+    },
+    {
+      "canonical": "zh-TW",
+      "input": " zh_mo ",
+      "native": " zh_mo ",
+      "prompt": "English",
+      "supported": false
+    }
+  ],
+  "order": [
+    "en",
+    "zh-TW",
+    "zh-CN"
+  ]
+}

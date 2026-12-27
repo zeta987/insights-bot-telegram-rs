@@ -1,0 +1,8 @@
+{
+  "gzip": "H4sIAAAAAAAA/6pWSs1TslKKKTUwME5OSS1JzMwpBnNSwWRycWlubmJRJZiTGpJaXKLwYf7yVWBusj6KZExeTJ6WlqMCSM7ITMFJSysmD6oOxVwlHaWqDF1nP6Jtfba1+8X6qbisfLKj4cmOVU8ndDzrmPBsYceTfd34rA0JJ97aHWterFyGx9qnDd1EWFsLGAANI6d/YgEAAA==",
+  "variants": {
+    "en": "\u003cdetails\u003e\u003csummary\u003eTest 🧪\u003c/summary\u003e\n\n**A \u0026 B**\n\u003c/details\u003e",
+    "zh-CN": "\u003cdetails\u003e\u003csummary\u003e测试\u003c/summary\u003e\n\n一个合成案例\n\u003c/details\u003e",
+    "zh-TW": "\u003cdetails\u003e\u003csummary\u003e測試\u003c/summary\u003e\n\n一個合成案例\n\u003c/details\u003e"
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "cases": [
+    {
+      "code": "en",
+      "detail": "\u003cchat_history\u003e\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。\n\u003c/chat_history\u003e\n\nBased on the Telegram chat history above, write a detailed Rich Markdown recap.\nThe output language should be English.\nFollow the Rich Markdown and controlled source-marker rules from the system instructions.",
+      "language": "English",
+      "last": "Write the overview requested above. Write the overview strictly in English.",
+      "overview": "请把以下聊天记录写成一段 200-300 字的概览：说清这段时间主要聊了哪几件事，以及各自的结论或分歧；平实陈述，事实不能走样。\n\n聊天记录：\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。\n\n只输出这一个自然段，不要分行，不要任何其他内容。",
+      "repair": "Please rewrite the following invalid condensed summary into one single-paragraph overview in English as required:\n\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。",
+      "repair_last": "Rewrite the summary above as requested. Keep the overview strictly in English."
+    },
+    {
+      "code": "zh-TW",
+      "detail": "\u003cchat_history\u003e\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。\n\u003c/chat_history\u003e\n\nBased on the Telegram chat history above, write a detailed Rich Markdown recap.\nThe output language should be Traditional Chinese (Taiwan).\nFollow the Rich Markdown and controlled source-marker rules from the system instructions.",
+      "language": "Traditional Chinese (Taiwan)",
+      "last": "Write the overview requested above. Write the overview strictly in Traditional Chinese (Taiwan).",
+      "overview": "请把以下聊天记录写成一段 200-300 字的概览：说清这段时间主要聊了哪几件事，以及各自的结论或分歧；平实陈述，事实不能走样。\n\n聊天记录：\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。\n\n只输出这一个自然段，不要分行，不要任何其他内容。",
+      "repair": "Please rewrite the following invalid condensed summary into one single-paragraph overview in Traditional Chinese (Taiwan) as required:\n\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。",
+      "repair_last": "Rewrite the summary above as requested. Keep the overview strictly in Traditional Chinese (Taiwan)."
+    },
+    {
+      "code": "zh-CN",
+      "detail": "\u003cchat_history\u003e\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。\n\u003c/chat_history\u003e\n\nBased on the Telegram chat history above, write a detailed Rich Markdown recap.\nThe output language should be Simplified Chinese.\nFollow the Rich Markdown and controlled source-marker rules from the system instructions.",
+      "language": "Simplified Chinese",
+      "last": "Write the overview requested above. Write the overview strictly in Simplified Chinese.",
+      "overview": "请把以下聊天记录写成一段 200-300 字的概览：说清这段时间主要聊了哪几件事，以及各自的结论或分歧；平实陈述，事实不能走样。\n\n聊天记录：\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。\n\n只输出这一个自然段，不要分行，不要任何其他内容。",
+      "repair": "Please rewrite the following invalid condensed summary into one single-paragraph overview in Simplified Chinese as required:\n\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。",
+      "repair_last": "Rewrite the summary above as requested. Keep the overview strictly in Simplified Chinese."
+    },
+    {
+      "code": "zh-Hant",
+      "detail": "\u003cchat_history\u003e\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。\n\u003c/chat_history\u003e\n\nBased on the Telegram chat history above, write a detailed Rich Markdown recap.\nThe output language should be English.\nFollow the Rich Markdown and controlled source-marker rules from the system instructions.",
+      "language": "English",
+      "last": "Write the overview requested above. Write the overview strictly in English.",
+      "overview": "请把以下聊天记录写成一段 200-300 字的概览：说清这段时间主要聊了哪几件事，以及各自的结论或分歧；平实陈述，事实不能走样。\n\n聊天记录：\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。\n\n只输出这一个自然段，不要分行，不要任何其他内容。",
+      "repair": "Please rewrite the following invalid condensed summary into one single-paragraph overview in English as required:\n\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。",
+      "repair_last": "Rewrite the summary above as requested. Keep the overview strictly in English."
+    },
+    {
+      "code": "",
+      "detail": "\u003cchat_history\u003e\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。\n\u003c/chat_history\u003e\n\nBased on the Telegram chat history above, write a detailed Rich Markdown recap.\nThe output language should be English.\nFollow the Rich Markdown and controlled source-marker rules from the system instructions.",
+      "language": "English",
+      "last": "Write the overview requested above. Write the overview strictly in English.",
+      "overview": "请把以下聊天记录写成一段 200-300 字的概览：说清这段时间主要聊了哪几件事，以及各自的结论或分歧；平实陈述，事实不能走样。\n\n聊天记录：\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。\n\n只输出这一个自然段，不要分行，不要任何其他内容。",
+      "repair": "Please rewrite the following invalid condensed summary into one single-paragraph overview in English as required:\n\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。",
+      "repair_last": "Rewrite the summary above as requested. Keep the overview strictly in English."
+    },
+    {
+      "code": "custom",
+      "detail": "\u003cchat_history\u003e\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。\n\u003c/chat_history\u003e\n\nBased on the Telegram chat history above, write a detailed Rich Markdown recap.\nThe output language should be English.\nFollow the Rich Markdown and controlled source-marker rules from the system instructions.",
+      "language": "English",
+      "last": "Write the overview requested above. Write the overview strictly in English.",
+      "overview": "请把以下聊天记录写成一段 200-300 字的概览：说清这段时间主要聊了哪几件事，以及各自的结论或分歧；平实陈述，事实不能走样。\n\n聊天记录：\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。\n\n只输出这一个自然段，不要分行，不要任何其他内容。",
+      "repair": "Please rewrite the following invalid condensed summary into one single-paragraph overview in English as required:\n\n# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。",
+      "repair_last": "Rewrite the summary above as requested. Keep the overview strictly in English."
+    }
+  ],
+  "hosts": [
+    {
+      "base": "http://model.example:8081/v1",
+      "input": "model.example:8081"
+    },
+    {
+      "base": "https://proxy.example/v1",
+      "input": "https://proxy.example/custom/v3"
+    },
+    {
+      "base": "http://127.0.0.1:7654/v1",
+      "input": "http://127.0.0.1:7654/v1/"
+    },
+    {
+      "base": "https://[::1]:18443/v1",
+      "input": "https://[::1]:18443/sub/?discard=fragment"
+    },
+    {
+      "base": "http://api.example:80/v1",
+      "input": "http://api.example:80/path"
+    }
+  ],
+  "text": "# 開會記錄：上網、驗算和 {{ .Language }} 都是原文。",
+  "version": "91184ab"
+}

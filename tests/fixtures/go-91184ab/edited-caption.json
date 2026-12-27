@@ -1,0 +1,9 @@
+{
+  "update_id": 2,
+  "edited_message": {
+    "message_id": 11, "date": 1763251200, "edit_date": 1763251300,
+    "chat": {"id": -100123, "type": "supergroup"},
+    "caption": "👅",
+    "caption_entities": [{"type": "custom_emoji", "offset": 0, "length": 2, "custom_emoji_id": "777"}]
+  }
+}

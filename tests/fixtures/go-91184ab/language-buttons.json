@@ -1,0 +1,26 @@
+[
+  {
+    "payload": "{\"language\":\"en\",\"chatId\":-1001234567890,\"fromId\":42,\"panel\":\"configure\"}",
+    "wire": "e4be789c6e1c93a7;30d20925653617e9"
+  },
+  {
+    "payload": "{\"language\":\"zh-TW\",\"chatId\":-1001234567890,\"fromId\":42,\"panel\":\"configure\"}",
+    "wire": "e4be789c6e1c93a7;ea118d771383618d"
+  },
+  {
+    "payload": "{\"language\":\"zh-CN\",\"chatId\":-1001234567890,\"fromId\":42,\"panel\":\"configure\"}",
+    "wire": "e4be789c6e1c93a7;78579e0e87033cc7"
+  },
+  {
+    "payload": "{\"language\":\"en\",\"chatId\":-1001234567890,\"fromId\":42,\"panel\":\"language\"}",
+    "wire": "e4be789c6e1c93a7;3aba9b3f1f0ee865"
+  },
+  {
+    "payload": "{\"language\":\"zh-TW\",\"chatId\":-1001234567890,\"fromId\":42,\"panel\":\"language\"}",
+    "wire": "e4be789c6e1c93a7;f7997507010d5fe2"
+  },
+  {
+    "payload": "{\"language\":\"zh-CN\",\"chatId\":-1001234567890,\"fromId\":42,\"panel\":\"language\"}",
+    "wire": "e4be789c6e1c93a7;c18247f03f7c18c1"
+  }
+]

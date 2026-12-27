@@ -1,0 +1,813 @@
+{
+  "aligned": [
+    {
+      "condensed": "Short.",
+      "intro": "# Recap",
+      "limit": 29835,
+      "model": "- m",
+      "name": "two-plain",
+      "notice": "",
+      "ok": true,
+      "parts": [
+        {
+          "bytes": 74,
+          "sha256": "8e4f707ad859efd51c908318340b9dbbb2c542f62a7fab54cff195e399fb00ca",
+          "text": "# Recap\n\n<details><summary>Condensed summary</summary>\n\nShort.\n\n</details>"
+        },
+        {
+          "bytes": 120,
+          "sha256": "529c80d18700d9a7c18ad164c109d22380e9e61938ced138261f7161989feabe",
+          "text": "<details><summary>Detailed summary</summary>\n\npoint\n\n</details>\n\n<details><summary>Model info</summary>\n\n- m\n\n</details>"
+        }
+      ],
+      "prefix": "",
+      "repeat": 1,
+      "suffix": "",
+      "target": 2,
+      "unit": "point"
+    },
+    {
+      "condensed": "Short.",
+      "intro": "# Recap",
+      "limit": 29835,
+      "model": "",
+      "name": "three-plain",
+      "notice": "",
+      "ok": true,
+      "parts": [
+        {
+          "bytes": 74,
+          "sha256": "8e4f707ad859efd51c908318340b9dbbb2c542f62a7fab54cff195e399fb00ca",
+          "text": "# Recap\n\n<details><summary>Condensed summary</summary>\n\nShort.\n\n</details>"
+        },
+        {
+          "bytes": 91,
+          "sha256": "a334be65963f5014ce5737361801f8371ed41e583ac73f49d5f63a7c14b43433",
+          "text": "<details><summary>Detailed summary</summary>\n\nPoint A [1](https://t.me/c/123/1)\n\n</details>"
+        },
+        {
+          "bytes": 91,
+          "sha256": "343bc8a5f1d70afcad75175f5b5ed0027664476c79c248ed7a4f980746c0c363",
+          "text": "<details><summary>Detailed summary</summary>\n\nPoint B [2](https://t.me/c/123/2)\n\n</details>"
+        }
+      ],
+      "prefix": "",
+      "repeat": 1,
+      "suffix": "",
+      "target": 3,
+      "unit": "Point A [1](https://t.me/c/123/1)\n\nPoint B [2](https://t.me/c/123/2)"
+    },
+    {
+      "condensed": "",
+      "intro": "# Recap",
+      "limit": 29835,
+      "model": "",
+      "name": "protected",
+      "notice": "",
+      "ok": true,
+      "parts": [
+        {
+          "bytes": 7,
+          "sha256": "1912f79d07cf4c6944dc6581626492b3f45da6b5d3c60a0395692803ad072861",
+          "text": "# Recap"
+        },
+        {
+          "bytes": 90,
+          "sha256": "ee2f6f799e6e0c54c06cb0534c4fb6535aa00ddcf46395c125a6a17e8e71ad2a",
+          "text": "<details><summary>Detailed summary</summary>\n\nAlpha [1](https://t.me/c/123/10)\n\n</details>"
+        },
+        {
+          "bytes": 89,
+          "sha256": "271b4e81271c6ce081e785f6f36f9f4220d1fc92a57845b795d27845ec2b5dc9",
+          "text": "<details><summary>Detailed summary</summary>\n\nbeta [2](https://t.me/c/123/20)\n\n</details>"
+        }
+      ],
+      "prefix": "",
+      "repeat": 1,
+      "suffix": "",
+      "target": 3,
+      "unit": "Alpha [1](https://t.me/c/123/10) beta [2](https://t.me/c/123/20)"
+    },
+    {
+      "condensed": "",
+      "intro": "X",
+      "limit": 29835,
+      "model": "",
+      "name": "single",
+      "notice": "",
+      "ok": false,
+      "parts": [],
+      "prefix": "",
+      "repeat": 0,
+      "suffix": "",
+      "target": 2,
+      "unit": ""
+    },
+    {
+      "condensed": "",
+      "intro": "[1](https://t.me/c/123/10)",
+      "limit": 29835,
+      "model": "",
+      "name": "link",
+      "notice": "",
+      "ok": false,
+      "parts": [],
+      "prefix": "",
+      "repeat": 0,
+      "suffix": "",
+      "target": 2,
+      "unit": ""
+    },
+    {
+      "condensed": "",
+      "intro": "",
+      "limit": 29835,
+      "model": "",
+      "name": "inline-utf8",
+      "notice": "",
+      "ok": true,
+      "parts": [
+        {
+          "bytes": 79,
+          "sha256": "883ba6573f02b59a21b8169010cd73571a139b855107992a0342fc7427c39ee0",
+          "text": "<details><summary>Detailed summary</summary>\n\n沿用回顧，參考\n\n</details>"
+        },
+        {
+          "bytes": 71,
+          "sha256": "e80c5a5e4e761066b7c859abbd9bdf26157ba32526419473be998b62a1504a53",
+          "text": "<details><summary>Detailed summary</summary>\n\n**墨綠色**\n\n</details>"
+        },
+        {
+          "bytes": 74,
+          "sha256": "5c72f0c6c1466ea40c585dca5497484794e98e1c99534744ac655888985975e7",
+          "text": "<details><summary>Detailed summary</summary>\n\n；氣球🧾。\n\n</details>"
+        }
+      ],
+      "prefix": "",
+      "repeat": 1,
+      "suffix": "",
+      "target": 3,
+      "unit": "沿用回顧，參考 **墨綠色**；氣球🧾。"
+    },
+    {
+      "condensed": "Overview",
+      "intro": "# Group",
+      "limit": 470,
+      "model": "- model",
+      "name": "all-folds",
+      "notice": "Notice",
+      "ok": true,
+      "parts": [
+        {
+          "bytes": 321,
+          "sha256": "8b02bdd00d90fb9161ee9d247439aebd219bf9c7dc2e7d19b176d2a860c3fee7",
+          "text": "# Group\n\n<details><summary>Condensed summary</summary>\n\nOverview\n\n</details>\n\nNotice\n\n<details><summary>Detailed summary</summary>\n\n## A\n\nA line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of\n\n</details>"
+        },
+        {
+          "bytes": 327,
+          "sha256": "3a45db7761a4c12d0b9db8aab226c4bdc9f8e3f940a9a85dd619b47670f4ed1d",
+          "text": "<details><summary>Detailed summary</summary>\n\ndetail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of\n\n</details>"
+        },
+        {
+          "bytes": 328,
+          "sha256": "dcb1e7f5802f226159b9d1a56ead6d4c058065cea8e0eb2ade0b9dceb3fb6a5b",
+          "text": "<details><summary>Detailed summary</summary>\n\ndetail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. A line of detail. END\n\n</details>\n\n<details><summary>Model info</summary>\n\n- model\n\n</details>"
+        }
+      ],
+      "prefix": "## A\n\n",
+      "repeat": 36,
+      "suffix": "END",
+      "target": 3,
+      "unit": "A line of detail. "
+    },
+    {
+      "condensed": "Overview",
+      "intro": "# Recap",
+      "limit": 29835,
+      "model": "- m",
+      "name": "oversize",
+      "notice": "",
+      "ok": true,
+      "parts": [
+        {
+          "bytes": 29833,
+          "sha256": "27f4aeb034e9335750070f52c5b992057736f5397ec01d24ea42450f04b89b18"
+        }
+      ],
+      "prefix": "## A\n\n",
+      "repeat": 1900,
+      "suffix": "END",
+      "target": 1,
+      "unit": "這是測試文字。"
+    },
+    {
+      "condensed": "",
+      "intro": "# Recap",
+      "limit": 29835,
+      "model": "",
+      "name": "extra-gap",
+      "notice": "",
+      "ok": true,
+      "parts": [
+        {
+          "bytes": 7,
+          "sha256": "1912f79d07cf4c6944dc6581626492b3f45da6b5d3c60a0395692803ad072861",
+          "text": "# Recap"
+        },
+        {
+          "bytes": 63,
+          "sha256": "a0e851ba18f78a789eee1f482d58b1e86760aca17602a2a718213f1ad44951f7",
+          "text": "<details><summary>Detailed summary</summary>\n\na\nb\nc\n\n</details>"
+        },
+        {
+          "bytes": 71,
+          "sha256": "f605c30133126a1d28b3f90ee5e42723cacbd5c37d48e65c71b740b43bf1a100",
+          "text": "<details><summary>Detailed summary</summary>\n\nABC. ABC. ABC\n\n</details>"
+        },
+        {
+          "bytes": 69,
+          "sha256": "a6502dc92c5c711fbaa2e0e9c38df29e5d40d5e4902a26c0cd2cca4b36cb3e5d",
+          "text": "<details><summary>Detailed summary</summary>\n\n. ABC. ABC.\n\n</details>"
+        }
+      ],
+      "prefix": "a\nb\nc\n",
+      "repeat": 5,
+      "suffix": "",
+      "target": 4,
+      "unit": "ABC. "
+    },
+    {
+      "condensed": "summary",
+      "intro": "# A",
+      "limit": 800,
+      "model": "- m",
+      "name": "soft-cut",
+      "notice": "",
+      "ok": true,
+      "parts": [
+        {
+          "bytes": 797,
+          "sha256": "b89c8b65636bcb48656b6829ab9fadc61222b834ecfe72802b51028733383c3e",
+          "text": "# A\n\n<details><summary>Condensed summary</summary>\n\nsummary\n\n</details>\n\n<details><summary>Detailed summary</summary>\n\n## A\nA B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A B. A\n\n</details>"
+        },
+        {
+          "bytes": 800,
+          "sha256": "79641cd83a7d6e61fd2bb0d8587141b292ab2b2359b5d7033aaed2890f95400e"
+        }
+      ],
+      "prefix": "## A\n",
+      "repeat": 400,
+      "suffix": "last",
+      "target": 2,
+      "unit": "A B. "
+    },
+    {
+      "condensed": "Short.",
+      "intro": "# Recap",
+      "limit": 29835,
+      "model": "- m",
+      "name": "same",
+      "notice": "",
+      "ok": true,
+      "parts": [
+        {
+          "bytes": 251,
+          "sha256": "a85f2707cc4dca6d3b98c0720dba456317ea8831297337cf9b81c1353f721966",
+          "text": "# Recap\n\n<details><summary>Condensed summary</summary>\n\nShort.\n\n</details>\n\n<details><summary>Detailed summary</summary>\n\n正文正文正文正文正文正文正文正文正文正文\n\n</details>\n\n<details><summary>Model info</summary>\n\n- m\n\n</details>"
+        }
+      ],
+      "prefix": "",
+      "repeat": 10,
+      "suffix": "",
+      "target": 1,
+      "unit": "正文"
+    }
+  ],
+  "callbacks": [
+    {
+      "language": "en",
+      "ok": true,
+      "token": "x",
+      "wire": "rl:x:en"
+    },
+    {
+      "language": "zh-TW",
+      "ok": true,
+      "token": "-_A9",
+      "wire": "rl:-_A9:zh-TW"
+    },
+    {
+      "language": "zh-CN",
+      "ok": true,
+      "token": "_",
+      "wire": "rl:_:zh-CN"
+    },
+    {
+      "language": "",
+      "ok": false,
+      "token": "",
+      "wire": "rl:bad;value:en"
+    },
+    {
+      "language": "zh-TW",
+      "ok": true,
+      "token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "wire": "rl:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:zh-TW"
+    },
+    {
+      "language": "",
+      "ok": false,
+      "token": "",
+      "wire": "rl:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:en"
+    },
+    {
+      "language": "",
+      "ok": false,
+      "token": "",
+      "wire": "rl:x:zh-Hant"
+    },
+    {
+      "language": "",
+      "ok": false,
+      "token": "",
+      "wire": "rl:x:en:extra"
+    },
+    {
+      "language": "",
+      "ok": false,
+      "token": "",
+      "wire": "rl:x:"
+    },
+    {
+      "language": "",
+      "ok": false,
+      "token": "",
+      "wire": "rl::en"
+    },
+    {
+      "language": "",
+      "ok": false,
+      "token": "",
+      "wire": "rl:a:EN"
+    },
+    {
+      "language": "",
+      "ok": false,
+      "token": "",
+      "wire": "rl:ç:en"
+    },
+    {
+      "language": "",
+      "ok": false,
+      "token": "",
+      "wire": "overlong-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    {
+      "language": "",
+      "ok": false,
+      "token": "",
+      "wire": "rl:x:zh-CN\n"
+    }
+  ],
+  "multilingual": [
+    {
+      "input": {
+        "Name": "same-count",
+        "Default": "en",
+        "A": "Demo ",
+        "ACount": 25,
+        "B": "面板。",
+        "BCount": 25
+      },
+      "parts": [
+        {
+          "en": {
+            "bytes": 487,
+            "sha256": "3ee0bae966c508a1542dcb45a7093e72aa2d3da19528e7bba9563b029558364f",
+            "text": "# Synthetic\n\n<details><summary>Condensed summary</summary>\n\nBrief\n\n</details>\n\n<details><summary>Detailed summary</summary>\n\n## A\n\nDemo Demo Demo Demo Demo Demo Demo Demo Demo Demo Demo Demo Demo Demo Demo Demo Demo Demo Demo Demo Demo Demo Demo Demo Demo [1](https://t.me/c/123/10)\n\n</details>\n\n<details><summary>Model info</summary>\n\n- Model\n\n</details>\n\n<tg-button-row align=\"left\">\n<tg-button type=\"callback_data\" data=\"rl:test_0:zh-TW\">🔄 繁體中文</tg-button>\n</tg-button-row>"
+          },
+          "token": "test_0",
+          "zh-TW": {
+            "bytes": 579,
+            "sha256": "5a10111f2c3d1f1d68a09d7ae7605a675ead256a9ca6497dfd1b7b70a734ef62",
+            "text": "# Synthetic\n\n<details><summary>Condensed summary</summary>\n\nBrief\n\n</details>\n\n<details><summary>Detailed summary</summary>\n\n## A\n\n面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。面板。[1](https://t.me/c/123/10)\n\n</details>\n\n<details><summary>Model info</summary>\n\n- Model\n\n</details>\n\n<tg-button-row align=\"left\">\n<tg-button type=\"callback_data\" data=\"rl:test_0:en\">🔄 English</tg-button>\n</tg-button-row>"
+          }
+        }
+      ]
+    },
+    {
+      "input": {
+        "Name": "longer-translation",
+        "Default": "en",
+        "A": "Discussion ",
+        "ACount": 500,
+        "B": "繁體中文討論細節與結尾。",
+        "BCount": 1300
+      },
+      "parts": [
+        {
+          "en": {
+            "bytes": 5862,
+            "sha256": "995180f3c92d1e3a7f5f5a4fcde3fd33b3b10deea935c394b3b02cccbda3cf72"
+          },
+          "token": "test_0",
+          "zh-TW": {
+            "bytes": 29995,
+            "sha256": "bc708a67923b9b04794b93d0d6d58b2b9d9d86333608904110592f38c2ca404d"
+          }
+        }
+      ]
+    },
+    {
+      "input": {
+        "Name": "longer-source",
+        "Default": "zh-TW",
+        "A": "English topic. ",
+        "ACount": 420,
+        "B": "繁體中文討論細節與結尾。",
+        "BCount": 1400
+      },
+      "parts": [
+        {
+          "en": {
+            "bytes": 3424,
+            "sha256": "23ffa74f487bd4a72400e5b94632000d0fbd5e0824f31767edba862b39361c66"
+          },
+          "token": "test_0",
+          "zh-TW": {
+            "bytes": 29931,
+            "sha256": "79d429cf948272283ea90f67efa9a02b81fbaf8d1f3eaac567840a89e5bd570b"
+          }
+        },
+        {
+          "en": {
+            "bytes": 3427,
+            "sha256": "e5b237abedc13ffaeb47007c94248c75bf664ab5b3300be608d3ed942051d2b0"
+          },
+          "token": "test_1",
+          "zh-TW": {
+            "bytes": 21005,
+            "sha256": "231506a1d78156802ad786b87f787568c9764f5fdf9878d6eb65ef052d40f339"
+          }
+        }
+      ]
+    }
+  ],
+  "rotation": [
+    {
+      "available": [
+        "en",
+        "zh-TW",
+        "zh-CN"
+      ],
+      "lang": "en",
+      "next": "zh-TW",
+      "ok": true,
+      "row": "<tg-button-row align=\"left\">\n<tg-button type=\"callback_data\" data=\"rl:test_1-X:zh-TW\">🔄 繁體中文</tg-button>\n</tg-button-row>",
+      "valid": true
+    },
+    {
+      "available": [
+        "zh-CN",
+        "en"
+      ],
+      "lang": "en",
+      "next": "zh-CN",
+      "ok": true,
+      "row": "<tg-button-row align=\"left\">\n<tg-button type=\"callback_data\" data=\"rl:test_1-X:zh-CN\">🔄 简体中文</tg-button>\n</tg-button-row>",
+      "valid": true
+    },
+    {
+      "available": [
+        "zh-TW",
+        "zh-CN"
+      ],
+      "lang": "en",
+      "next": "zh-TW",
+      "ok": true,
+      "row": "<tg-button-row align=\"left\">\n<tg-button type=\"callback_data\" data=\"rl:test_1-X:zh-TW\">🔄 繁體中文</tg-button>\n</tg-button-row>",
+      "valid": true
+    },
+    {
+      "available": [
+        "en",
+        "en",
+        "xx"
+      ],
+      "lang": "en",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": true
+    },
+    {
+      "available": [
+        "zh-TW",
+        "bad",
+        "en",
+        "zh-TW"
+      ],
+      "lang": "en",
+      "next": "zh-TW",
+      "ok": true,
+      "row": "<tg-button-row align=\"left\">\n<tg-button type=\"callback_data\" data=\"rl:test_1-X:zh-TW\">🔄 繁體中文</tg-button>\n</tg-button-row>",
+      "valid": true
+    },
+    {
+      "available": [
+        "en",
+        "zh-TW",
+        "zh-CN"
+      ],
+      "lang": "zh-TW",
+      "next": "zh-CN",
+      "ok": true,
+      "row": "<tg-button-row align=\"left\">\n<tg-button type=\"callback_data\" data=\"rl:test_1-X:zh-CN\">🔄 简体中文</tg-button>\n</tg-button-row>",
+      "valid": true
+    },
+    {
+      "available": [
+        "zh-CN",
+        "en"
+      ],
+      "lang": "zh-TW",
+      "next": "zh-CN",
+      "ok": true,
+      "row": "<tg-button-row align=\"left\">\n<tg-button type=\"callback_data\" data=\"rl:test_1-X:zh-CN\">🔄 简体中文</tg-button>\n</tg-button-row>",
+      "valid": true
+    },
+    {
+      "available": [
+        "zh-TW",
+        "zh-CN"
+      ],
+      "lang": "zh-TW",
+      "next": "zh-CN",
+      "ok": true,
+      "row": "<tg-button-row align=\"left\">\n<tg-button type=\"callback_data\" data=\"rl:test_1-X:zh-CN\">🔄 简体中文</tg-button>\n</tg-button-row>",
+      "valid": true
+    },
+    {
+      "available": [
+        "en",
+        "en",
+        "xx"
+      ],
+      "lang": "zh-TW",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": true
+    },
+    {
+      "available": [
+        "zh-TW",
+        "bad",
+        "en",
+        "zh-TW"
+      ],
+      "lang": "zh-TW",
+      "next": "en",
+      "ok": true,
+      "row": "<tg-button-row align=\"left\">\n<tg-button type=\"callback_data\" data=\"rl:test_1-X:en\">🔄 English</tg-button>\n</tg-button-row>",
+      "valid": true
+    },
+    {
+      "available": [
+        "en",
+        "zh-TW",
+        "zh-CN"
+      ],
+      "lang": "zh-CN",
+      "next": "en",
+      "ok": true,
+      "row": "<tg-button-row align=\"left\">\n<tg-button type=\"callback_data\" data=\"rl:test_1-X:en\">🔄 English</tg-button>\n</tg-button-row>",
+      "valid": true
+    },
+    {
+      "available": [
+        "zh-CN",
+        "en"
+      ],
+      "lang": "zh-CN",
+      "next": "en",
+      "ok": true,
+      "row": "<tg-button-row align=\"left\">\n<tg-button type=\"callback_data\" data=\"rl:test_1-X:en\">🔄 English</tg-button>\n</tg-button-row>",
+      "valid": true
+    },
+    {
+      "available": [
+        "zh-TW",
+        "zh-CN"
+      ],
+      "lang": "zh-CN",
+      "next": "zh-TW",
+      "ok": true,
+      "row": "<tg-button-row align=\"left\">\n<tg-button type=\"callback_data\" data=\"rl:test_1-X:zh-TW\">🔄 繁體中文</tg-button>\n</tg-button-row>",
+      "valid": true
+    },
+    {
+      "available": [
+        "en",
+        "en",
+        "xx"
+      ],
+      "lang": "zh-CN",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": true
+    },
+    {
+      "available": [
+        "zh-TW",
+        "bad",
+        "en",
+        "zh-TW"
+      ],
+      "lang": "zh-CN",
+      "next": "en",
+      "ok": true,
+      "row": "<tg-button-row align=\"left\">\n<tg-button type=\"callback_data\" data=\"rl:test_1-X:en\">🔄 English</tg-button>\n</tg-button-row>",
+      "valid": true
+    },
+    {
+      "available": [
+        "en",
+        "zh-TW",
+        "zh-CN"
+      ],
+      "lang": "zh-Hant",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": false
+    },
+    {
+      "available": [
+        "zh-CN",
+        "en"
+      ],
+      "lang": "zh-Hant",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": false
+    },
+    {
+      "available": [
+        "zh-TW",
+        "zh-CN"
+      ],
+      "lang": "zh-Hant",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": false
+    },
+    {
+      "available": [
+        "en",
+        "en",
+        "xx"
+      ],
+      "lang": "zh-Hant",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": true
+    },
+    {
+      "available": [
+        "zh-TW",
+        "bad",
+        "en",
+        "zh-TW"
+      ],
+      "lang": "zh-Hant",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": false
+    },
+    {
+      "available": [
+        "en",
+        "zh-TW",
+        "zh-CN"
+      ],
+      "lang": "EN",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": false
+    },
+    {
+      "available": [
+        "zh-CN",
+        "en"
+      ],
+      "lang": "EN",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": false
+    },
+    {
+      "available": [
+        "zh-TW",
+        "zh-CN"
+      ],
+      "lang": "EN",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": false
+    },
+    {
+      "available": [
+        "en",
+        "en",
+        "xx"
+      ],
+      "lang": "EN",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": true
+    },
+    {
+      "available": [
+        "zh-TW",
+        "bad",
+        "en",
+        "zh-TW"
+      ],
+      "lang": "EN",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": false
+    },
+    {
+      "available": [
+        "en",
+        "zh-TW",
+        "zh-CN"
+      ],
+      "lang": "",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": false
+    },
+    {
+      "available": [
+        "zh-CN",
+        "en"
+      ],
+      "lang": "",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": false
+    },
+    {
+      "available": [
+        "zh-TW",
+        "zh-CN"
+      ],
+      "lang": "",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": false
+    },
+    {
+      "available": [
+        "en",
+        "en",
+        "xx"
+      ],
+      "lang": "",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": true
+    },
+    {
+      "available": [
+        "zh-TW",
+        "bad",
+        "en",
+        "zh-TW"
+      ],
+      "lang": "",
+      "next": "",
+      "ok": false,
+      "row": "",
+      "valid": false
+    }
+  ],
+  "source": "91184ab"
+}

@@ -1,0 +1,1977 @@
+[
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/photo/unique1",
+    "marker": "[photo]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "photo": [
+        {
+          "file_id": "file1",
+          "file_unique_id": "unique1",
+          "height": 480,
+          "width": 640
+        }
+      ]
+    },
+    "model_kind": "photo",
+    "rendered": "[photo: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "It stands for the emoji 😂.",
+    "key": "-100123/sticker/unique1",
+    "marker": "[sticker 😂]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "sticker": {
+        "emoji": "😂",
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 512,
+        "is_animated": false,
+        "is_video": false,
+        "type": "regular",
+        "width": 512
+      }
+    },
+    "model_kind": "sticker",
+    "rendered": "[sticker 😂: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[sticker]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "sticker": {
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 512,
+        "is_animated": true,
+        "is_video": false,
+        "type": "regular",
+        "width": 512
+      }
+    },
+    "model_kind": "",
+    "rendered": "[sticker: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/voice/unique1",
+    "marker": "[voice 0:00]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "voice": {
+        "duration": 0,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg"
+      }
+    },
+    "model_kind": "voice",
+    "rendered": "[voice 0:00: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/video/unique1",
+    "marker": "[round video 0:00]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video_note": {
+        "duration": 0,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "length": 240
+      }
+    },
+    "model_kind": "video",
+    "rendered": "[round video 0:00: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: sound.ogg",
+    "key": "-100123/audio/unique1",
+    "marker": "[audio 北 - 聽風 0:00]",
+    "message": {
+      "audio": {
+        "duration": 0,
+        "file_id": "file1",
+        "file_name": "sound.ogg",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg",
+        "performer": "北",
+        "title": "聽風"
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "audio",
+    "rendered": "[audio 北 - 聽風 0:00: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/video/unique1",
+    "marker": "[video 0:00]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video": {
+        "duration": 0,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 360,
+        "mime_type": "video/mp4",
+        "width": 640
+      }
+    },
+    "model_kind": "video",
+    "rendered": "[video 0:00: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/animation/unique1",
+    "marker": "[GIF]",
+    "message": {
+      "animation": {
+        "duration": 0,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 180,
+        "mime_type": "video/mp4",
+        "width": 320
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "animation",
+    "rendered": "[GIF: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/voice/unique1",
+    "marker": "[voice 0:59]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "voice": {
+        "duration": 59,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg"
+      }
+    },
+    "model_kind": "voice",
+    "rendered": "[voice 0:59: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/video/unique1",
+    "marker": "[round video 0:59]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video_note": {
+        "duration": 59,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "length": 240
+      }
+    },
+    "model_kind": "video",
+    "rendered": "[round video 0:59: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: sound.ogg",
+    "key": "-100123/audio/unique1",
+    "marker": "[audio 北 - 聽風 0:59]",
+    "message": {
+      "audio": {
+        "duration": 59,
+        "file_id": "file1",
+        "file_name": "sound.ogg",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg",
+        "performer": "北",
+        "title": "聽風"
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "audio",
+    "rendered": "[audio 北 - 聽風 0:59: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/video/unique1",
+    "marker": "[video 0:59]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video": {
+        "duration": 59,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 360,
+        "mime_type": "video/mp4",
+        "width": 640
+      }
+    },
+    "model_kind": "video",
+    "rendered": "[video 0:59: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/animation/unique1",
+    "marker": "[GIF]",
+    "message": {
+      "animation": {
+        "duration": 59,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 180,
+        "mime_type": "video/mp4",
+        "width": 320
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "animation",
+    "rendered": "[GIF: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/voice/unique1",
+    "marker": "[voice 1:00]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "voice": {
+        "duration": 60,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg"
+      }
+    },
+    "model_kind": "voice",
+    "rendered": "[voice 1:00: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/video/unique1",
+    "marker": "[round video 1:00]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video_note": {
+        "duration": 60,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "length": 240
+      }
+    },
+    "model_kind": "video",
+    "rendered": "[round video 1:00: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: sound.ogg",
+    "key": "-100123/audio/unique1",
+    "marker": "[audio 北 - 聽風 1:00]",
+    "message": {
+      "audio": {
+        "duration": 60,
+        "file_id": "file1",
+        "file_name": "sound.ogg",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg",
+        "performer": "北",
+        "title": "聽風"
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "audio",
+    "rendered": "[audio 北 - 聽風 1:00: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/video/unique1",
+    "marker": "[video 1:00]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video": {
+        "duration": 60,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 360,
+        "mime_type": "video/mp4",
+        "width": 640
+      }
+    },
+    "model_kind": "video",
+    "rendered": "[video 1:00: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/animation/unique1",
+    "marker": "[GIF]",
+    "message": {
+      "animation": {
+        "duration": 60,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 180,
+        "mime_type": "video/mp4",
+        "width": 320
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "animation",
+    "rendered": "[GIF: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/voice/unique1",
+    "marker": "[voice 1:30]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "voice": {
+        "duration": 90,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg"
+      }
+    },
+    "model_kind": "voice",
+    "rendered": "[voice 1:30: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/video/unique1",
+    "marker": "[round video 1:30]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video_note": {
+        "duration": 90,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "length": 240
+      }
+    },
+    "model_kind": "video",
+    "rendered": "[round video 1:30: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: sound.ogg",
+    "key": "-100123/audio/unique1",
+    "marker": "[audio 北 - 聽風 1:30]",
+    "message": {
+      "audio": {
+        "duration": 90,
+        "file_id": "file1",
+        "file_name": "sound.ogg",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg",
+        "performer": "北",
+        "title": "聽風"
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "audio",
+    "rendered": "[audio 北 - 聽風 1:30: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/video/unique1",
+    "marker": "[video 1:30]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video": {
+        "duration": 90,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 360,
+        "mime_type": "video/mp4",
+        "width": 640
+      }
+    },
+    "model_kind": "video",
+    "rendered": "[video 1:30: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/animation/unique1",
+    "marker": "[GIF]",
+    "message": {
+      "animation": {
+        "duration": 90,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 180,
+        "mime_type": "video/mp4",
+        "width": 320
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "animation",
+    "rendered": "[GIF: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/voice/unique1",
+    "marker": "[voice 3:00]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "voice": {
+        "duration": 180,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg"
+      }
+    },
+    "model_kind": "voice",
+    "rendered": "[voice 3:00: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/video/unique1",
+    "marker": "[round video 3:00]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video_note": {
+        "duration": 180,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "length": 240
+      }
+    },
+    "model_kind": "video",
+    "rendered": "[round video 3:00: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: sound.ogg",
+    "key": "-100123/audio/unique1",
+    "marker": "[audio 北 - 聽風 3:00]",
+    "message": {
+      "audio": {
+        "duration": 180,
+        "file_id": "file1",
+        "file_name": "sound.ogg",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg",
+        "performer": "北",
+        "title": "聽風"
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "audio",
+    "rendered": "[audio 北 - 聽風 3:00: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/video/unique1",
+    "marker": "[video 3:00]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video": {
+        "duration": 180,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 360,
+        "mime_type": "video/mp4",
+        "width": 640
+      }
+    },
+    "model_kind": "video",
+    "rendered": "[video 3:00: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/animation/unique1",
+    "marker": "[GIF]",
+    "message": {
+      "animation": {
+        "duration": 180,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 180,
+        "mime_type": "video/mp4",
+        "width": 320
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "animation",
+    "rendered": "[GIF: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/voice/unique1",
+    "marker": "[voice 3:01]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "voice": {
+        "duration": 181,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg"
+      }
+    },
+    "model_kind": "voice",
+    "rendered": "[voice 3:01: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[round video 3:01]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video_note": {
+        "duration": 181,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "length": 240
+      }
+    },
+    "model_kind": "",
+    "rendered": "[round video 3:01: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: sound.ogg",
+    "key": "-100123/audio/unique1",
+    "marker": "[audio 北 - 聽風 3:01]",
+    "message": {
+      "audio": {
+        "duration": 181,
+        "file_id": "file1",
+        "file_name": "sound.ogg",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg",
+        "performer": "北",
+        "title": "聽風"
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "audio",
+    "rendered": "[audio 北 - 聽風 3:01: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[video 3:01]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video": {
+        "duration": 181,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 360,
+        "mime_type": "video/mp4",
+        "width": 640
+      }
+    },
+    "model_kind": "",
+    "rendered": "[video 3:01: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[GIF]",
+    "message": {
+      "animation": {
+        "duration": 181,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 180,
+        "mime_type": "video/mp4",
+        "width": 320
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[GIF: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "",
+    "key": "-100123/voice/unique1",
+    "marker": "[voice 5:00]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "voice": {
+        "duration": 300,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg"
+      }
+    },
+    "model_kind": "voice",
+    "rendered": "[voice 5:00: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[round video 5:00]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video_note": {
+        "duration": 300,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "length": 240
+      }
+    },
+    "model_kind": "",
+    "rendered": "[round video 5:00: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: sound.ogg",
+    "key": "-100123/audio/unique1",
+    "marker": "[audio 北 - 聽風 5:00]",
+    "message": {
+      "audio": {
+        "duration": 300,
+        "file_id": "file1",
+        "file_name": "sound.ogg",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg",
+        "performer": "北",
+        "title": "聽風"
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "audio",
+    "rendered": "[audio 北 - 聽風 5:00: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[video 5:00]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video": {
+        "duration": 300,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 360,
+        "mime_type": "video/mp4",
+        "width": 640
+      }
+    },
+    "model_kind": "",
+    "rendered": "[video 5:00: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[GIF]",
+    "message": {
+      "animation": {
+        "duration": 300,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 180,
+        "mime_type": "video/mp4",
+        "width": 320
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[GIF: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[voice 5:01]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "voice": {
+        "duration": 301,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg"
+      }
+    },
+    "model_kind": "",
+    "rendered": "[voice 5:01: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[round video 5:01]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video_note": {
+        "duration": 301,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "length": 240
+      }
+    },
+    "model_kind": "",
+    "rendered": "[round video 5:01: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[audio 北 - 聽風 5:01]",
+    "message": {
+      "audio": {
+        "duration": 301,
+        "file_id": "file1",
+        "file_name": "sound.ogg",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg",
+        "performer": "北",
+        "title": "聽風"
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[audio 北 - 聽風 5:01: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[video 5:01]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video": {
+        "duration": 301,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 360,
+        "mime_type": "video/mp4",
+        "width": 640
+      }
+    },
+    "model_kind": "",
+    "rendered": "[video 5:01: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[GIF]",
+    "message": {
+      "animation": {
+        "duration": 301,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 180,
+        "mime_type": "video/mp4",
+        "width": 320
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[GIF: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[voice 59:59]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "voice": {
+        "duration": 3599,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg"
+      }
+    },
+    "model_kind": "",
+    "rendered": "[voice 59:59: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[round video 59:59]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video_note": {
+        "duration": 3599,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "length": 240
+      }
+    },
+    "model_kind": "",
+    "rendered": "[round video 59:59: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[audio 北 - 聽風 59:59]",
+    "message": {
+      "audio": {
+        "duration": 3599,
+        "file_id": "file1",
+        "file_name": "sound.ogg",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg",
+        "performer": "北",
+        "title": "聽風"
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[audio 北 - 聽風 59:59: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[video 59:59]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video": {
+        "duration": 3599,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 360,
+        "mime_type": "video/mp4",
+        "width": 640
+      }
+    },
+    "model_kind": "",
+    "rendered": "[video 59:59: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[GIF]",
+    "message": {
+      "animation": {
+        "duration": 3599,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 180,
+        "mime_type": "video/mp4",
+        "width": 320
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[GIF: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[voice 1:00:00]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "voice": {
+        "duration": 3600,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg"
+      }
+    },
+    "model_kind": "",
+    "rendered": "[voice 1:00:00: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[round video 1:00:00]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video_note": {
+        "duration": 3600,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "length": 240
+      }
+    },
+    "model_kind": "",
+    "rendered": "[round video 1:00:00: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[audio 北 - 聽風 1:00:00]",
+    "message": {
+      "audio": {
+        "duration": 3600,
+        "file_id": "file1",
+        "file_name": "sound.ogg",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg",
+        "performer": "北",
+        "title": "聽風"
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[audio 北 - 聽風 1:00:00: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[video 1:00:00]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video": {
+        "duration": 3600,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 360,
+        "mime_type": "video/mp4",
+        "width": 640
+      }
+    },
+    "model_kind": "",
+    "rendered": "[video 1:00:00: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[GIF]",
+    "message": {
+      "animation": {
+        "duration": 3600,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 180,
+        "mime_type": "video/mp4",
+        "width": 320
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[GIF: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[voice 1:00:01]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "voice": {
+        "duration": 3601,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg"
+      }
+    },
+    "model_kind": "",
+    "rendered": "[voice 1:00:01: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[round video 1:00:01]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video_note": {
+        "duration": 3601,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "length": 240
+      }
+    },
+    "model_kind": "",
+    "rendered": "[round video 1:00:01: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[audio 北 - 聽風 1:00:01]",
+    "message": {
+      "audio": {
+        "duration": 3601,
+        "file_id": "file1",
+        "file_name": "sound.ogg",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg",
+        "performer": "北",
+        "title": "聽風"
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[audio 北 - 聽風 1:00:01: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[video 1:00:01]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video": {
+        "duration": 3601,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 360,
+        "mime_type": "video/mp4",
+        "width": 640
+      }
+    },
+    "model_kind": "",
+    "rendered": "[video 1:00:01: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[GIF]",
+    "message": {
+      "animation": {
+        "duration": 3601,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 180,
+        "mime_type": "video/mp4",
+        "width": 320
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[GIF: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[voice 1:01:40]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "voice": {
+        "duration": 3700,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg"
+      }
+    },
+    "model_kind": "",
+    "rendered": "[voice 1:01:40: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[round video 1:01:40]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video_note": {
+        "duration": 3700,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "length": 240
+      }
+    },
+    "model_kind": "",
+    "rendered": "[round video 1:01:40: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[audio 北 - 聽風 1:01:40]",
+    "message": {
+      "audio": {
+        "duration": 3700,
+        "file_id": "file1",
+        "file_name": "sound.ogg",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg",
+        "performer": "北",
+        "title": "聽風"
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[audio 北 - 聽風 1:01:40: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[video 1:01:40]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video": {
+        "duration": 3700,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 360,
+        "mime_type": "video/mp4",
+        "width": 640
+      }
+    },
+    "model_kind": "",
+    "rendered": "[video 1:01:40: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[GIF]",
+    "message": {
+      "animation": {
+        "duration": 3700,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 180,
+        "mime_type": "video/mp4",
+        "width": 320
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[GIF: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[voice 44:26:40]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "voice": {
+        "duration": 160000,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg"
+      }
+    },
+    "model_kind": "",
+    "rendered": "[voice 44:26:40: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[round video 44:26:40]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video_note": {
+        "duration": 160000,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "length": 240
+      }
+    },
+    "model_kind": "",
+    "rendered": "[round video 44:26:40: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[audio 北 - 聽風 44:26:40]",
+    "message": {
+      "audio": {
+        "duration": 160000,
+        "file_id": "file1",
+        "file_name": "sound.ogg",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg",
+        "performer": "北",
+        "title": "聽風"
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[audio 北 - 聽風 44:26:40: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[video 44:26:40]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1,
+      "video": {
+        "duration": 160000,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 360,
+        "mime_type": "video/mp4",
+        "width": 640
+      }
+    },
+    "model_kind": "",
+    "rendered": "[video 44:26:40: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[GIF]",
+    "message": {
+      "animation": {
+        "duration": 160000,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "height": 180,
+        "mime_type": "video/mp4",
+        "width": 320
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[GIF: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name:",
+    "key": "-100123/audio/unique1",
+    "marker": "[audio  0:10]",
+    "message": {
+      "audio": {
+        "duration": 10,
+        "file_id": "file1",
+        "file_unique_id": "unique1",
+        "mime_type": "audio/ogg"
+      },
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "message_id": 1
+    },
+    "model_kind": "audio",
+    "rendered": "[audio  0:10: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: 表格.xlsx",
+    "key": "-100123/document/unique1",
+    "marker": "[file 表格.xlsx]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "document": {
+        "file_id": "file1",
+        "file_name": "表格.xlsx",
+        "file_size": 0,
+        "file_unique_id": "unique1",
+        "mime_type": "application/octet-stream"
+      },
+      "message_id": 1
+    },
+    "model_kind": "document",
+    "rendered": "[file 表格.xlsx: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: 表格.xlsx",
+    "key": "-100123/document/unique1",
+    "marker": "[file 表格.xlsx 1 B]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "document": {
+        "file_id": "file1",
+        "file_name": "表格.xlsx",
+        "file_size": 1,
+        "file_unique_id": "unique1",
+        "mime_type": "application/octet-stream"
+      },
+      "message_id": 1
+    },
+    "model_kind": "document",
+    "rendered": "[file 表格.xlsx 1 B: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: 表格.xlsx",
+    "key": "-100123/document/unique1",
+    "marker": "[file 表格.xlsx 1000 B]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "document": {
+        "file_id": "file1",
+        "file_name": "表格.xlsx",
+        "file_size": 1000,
+        "file_unique_id": "unique1",
+        "mime_type": "application/octet-stream"
+      },
+      "message_id": 1
+    },
+    "model_kind": "document",
+    "rendered": "[file 表格.xlsx 1000 B: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: 表格.xlsx",
+    "key": "-100123/document/unique1",
+    "marker": "[file 表格.xlsx 1023 B]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "document": {
+        "file_id": "file1",
+        "file_name": "表格.xlsx",
+        "file_size": 1023,
+        "file_unique_id": "unique1",
+        "mime_type": "application/octet-stream"
+      },
+      "message_id": 1
+    },
+    "model_kind": "document",
+    "rendered": "[file 表格.xlsx 1023 B: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: 表格.xlsx",
+    "key": "-100123/document/unique1",
+    "marker": "[file 表格.xlsx 1 KB]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "document": {
+        "file_id": "file1",
+        "file_name": "表格.xlsx",
+        "file_size": 1024,
+        "file_unique_id": "unique1",
+        "mime_type": "application/octet-stream"
+      },
+      "message_id": 1
+    },
+    "model_kind": "document",
+    "rendered": "[file 表格.xlsx 1 KB: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: 表格.xlsx",
+    "key": "-100123/document/unique1",
+    "marker": "[file 表格.xlsx 1 KB]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "document": {
+        "file_id": "file1",
+        "file_name": "表格.xlsx",
+        "file_size": 1536,
+        "file_unique_id": "unique1",
+        "mime_type": "application/octet-stream"
+      },
+      "message_id": 1
+    },
+    "model_kind": "document",
+    "rendered": "[file 表格.xlsx 1 KB: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: 表格.xlsx",
+    "key": "-100123/document/unique1",
+    "marker": "[file 表格.xlsx 1023 KB]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "document": {
+        "file_id": "file1",
+        "file_name": "表格.xlsx",
+        "file_size": 1048575,
+        "file_unique_id": "unique1",
+        "mime_type": "application/octet-stream"
+      },
+      "message_id": 1
+    },
+    "model_kind": "document",
+    "rendered": "[file 表格.xlsx 1023 KB: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: 表格.xlsx",
+    "key": "-100123/document/unique1",
+    "marker": "[file 表格.xlsx 1.0 MB]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "document": {
+        "file_id": "file1",
+        "file_name": "表格.xlsx",
+        "file_size": 1048576,
+        "file_unique_id": "unique1",
+        "mime_type": "application/octet-stream"
+      },
+      "message_id": 1
+    },
+    "model_kind": "document",
+    "rendered": "[file 表格.xlsx 1.0 MB: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: 表格.xlsx",
+    "key": "-100123/document/unique1",
+    "marker": "[file 表格.xlsx 1.2 MB]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "document": {
+        "file_id": "file1",
+        "file_name": "表格.xlsx",
+        "file_size": 1310720,
+        "file_unique_id": "unique1",
+        "mime_type": "application/octet-stream"
+      },
+      "message_id": 1
+    },
+    "model_kind": "document",
+    "rendered": "[file 表格.xlsx 1.2 MB: 文字 42]"
+  },
+  {
+    "enabled": true,
+    "hint": "File name: 表格.xlsx",
+    "key": "-100123/document/unique1",
+    "marker": "[file 表格.xlsx 10.0 MB]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "document": {
+        "file_id": "file1",
+        "file_name": "表格.xlsx",
+        "file_size": 10485760,
+        "file_unique_id": "unique1",
+        "mime_type": "application/octet-stream"
+      },
+      "message_id": 1
+    },
+    "model_kind": "document",
+    "rendered": "[file 表格.xlsx 10.0 MB: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[file 表格.xlsx 10.0 MB]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "document": {
+        "file_id": "file1",
+        "file_name": "表格.xlsx",
+        "file_size": 10485761,
+        "file_unique_id": "unique1",
+        "mime_type": "application/octet-stream"
+      },
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[file 表格.xlsx 10.0 MB: 文字 42]"
+  },
+  {
+    "enabled": false,
+    "hint": "",
+    "key": "",
+    "marker": "[file 表格.xlsx 20.0 MB]",
+    "message": {
+      "chat": {
+        "id": -100123,
+        "title": "Parity Lab",
+        "type": "supergroup"
+      },
+      "date": 1700000000,
+      "document": {
+        "file_id": "file1",
+        "file_name": "表格.xlsx",
+        "file_size": 20971520,
+        "file_unique_id": "unique1",
+        "mime_type": "application/octet-stream"
+      },
+      "message_id": 1
+    },
+    "model_kind": "",
+    "rendered": "[file 表格.xlsx 20.0 MB: 文字 42]"
+  }
+]

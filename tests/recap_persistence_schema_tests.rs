@@ -1,71 +1,44 @@
-//! Task 4A1 — additive recap persistence schema characterization.
+//! Recap persistence contract for the shared Go 91184ab tables (ADR 0002).
 //!
-//! Every expectation is pinned against the Go v1.0.0 Ent schema files under
-//! `insights-bot-go/ent/schema`. The migration is additive by construction: the
-//! pre-existing Rust tables and columns must survive untouched, and the new
-//! tables must carry Go's names, defaults, nullability, and CHECK semantics.
-//!
-//! `/smr` generation stays out of scope; `feedback_summarizations_reactions`
-//! exists only so the `smr/summarization/feedback/react` compatibility callback
-//! keeps working.
-//!
-//! Every fixture in this file gets its schema from `Database::connect_from_env`
-//! alone. No test executes migration SQL of its own, so a table observed here is
-//! a table the shipped migrator created.
+//! The SQLite schema comes from the application bootstrap. Only the rejection
+//! test creates a table itself, to simulate an existing Rust integer key.
+//! The legacy summarization reaction table still serves old feedback buttons.
 
 mod support;
 
+use insights_bot_telegram_rs::{
+    config::DbConfig,
+    db::{Database, models::ReactionType},
+};
 use sqlx::AnyPool;
 use support::sqlite_fixture::{
     PARITY_MIGRATION_POSTGRES, PARITY_MIGRATION_SQLITE, SchemaFixture, column, foreign_keys,
     table_columns, table_exists, unique_constraint_columns,
 };
 
-/// Every new table, with the Go field order it must reproduce.
-const PARITY_TABLES: [(&str, &[&str]); 8] = [
+/// Shared tables and Go field order from ent/migrate/schema.go.
+const PARITY_TABLES: [(&str, &[&str]); 10] = [
     (
-        "telegram_chat_feature_flags",
+        "chat_histories",
         &[
             "id",
             "chat_id",
-            "chat_type",
             "chat_title",
-            "feature_chat_histories_recap",
-            "feature_language",
-            "created_at",
-            "updated_at",
-        ],
-    ),
-    (
-        "telegram_chat_recaps_options",
-        &[
-            "id",
-            "chat_id",
-            "auto_recap_send_mode",
-            "manual_recap_rate_per_seconds",
-            "auto_recap_rates_per_day",
-            "pin_auto_recap_message",
-            "created_at",
-            "updated_at",
-        ],
-    ),
-    (
-        "telegram_chat_auto_recaps_subscribers",
-        &["id", "chat_id", "user_id", "created_at", "updated_at"],
-    ),
-    (
-        "log_chat_histories_recaps",
-        &[
-            "id",
-            "chat_id",
-            "recap_inputs",
-            "recap_outputs",
+            "chat_type",
+            "message_id",
+            "user_id",
+            "username",
+            "full_name",
+            "text",
+            "replied_to_message_id",
+            "replied_to_user_id",
+            "replied_to_full_name",
+            "replied_to_username",
+            "replied_to_text",
+            "replied_to_chat_type",
+            "chatted_at",
+            "embedded",
             "from_platform",
-            "prompt_token_usage",
-            "completion_token_usage",
-            "total_token_usage",
-            "recap_type",
-            "model_name",
             "created_at",
             "updated_at",
         ],
@@ -95,15 +68,22 @@ const PARITY_TABLES: [(&str, &[&str]); 8] = [
         ],
     ),
     (
-        "sent_messages",
+        "log_chat_histories_recaps",
         &[
             "id",
             "chat_id",
-            "message_id",
-            "text",
-            "is_pinned",
+            "recap_inputs",
+            "recap_outputs",
             "from_platform",
-            "message_type",
+            "prompt_token_usage",
+            "completion_token_usage",
+            "total_token_usage",
+            "recap_type",
+            "model_name",
+            "language",
+            "first_message_id",
+            "last_message_id",
+            "reused_recap_count",
             "created_at",
             "updated_at",
         ],
@@ -122,39 +102,61 @@ const PARITY_TABLES: [(&str, &[&str]); 8] = [
             "created_at",
         ],
     ),
-];
-
-/// Columns the pre-existing Rust `chat_histories` table must keep.
-const PRESERVED_CHAT_HISTORY_COLUMNS: [&str; 10] = [
-    "id",
-    "chat_id",
-    "message_id",
-    "from_id",
-    "from_full_name",
-    "from_username",
-    "kind",
-    "text",
-    "media_url",
-    "created_at",
-];
-
-/// Go parity columns added to `chat_histories` without touching its key.
-const ADDED_CHAT_HISTORY_COLUMNS: [&str; 15] = [
-    "chat_title",
-    "chat_type",
-    "user_id",
-    "username",
-    "full_name",
-    "replied_to_message_id",
-    "replied_to_user_id",
-    "replied_to_full_name",
-    "replied_to_username",
-    "replied_to_text",
-    "replied_to_chat_type",
-    "chatted_at",
-    "embedded",
-    "from_platform",
-    "updated_at",
+    (
+        "recap_language_variants",
+        &[
+            "id",
+            "token",
+            "chat_id",
+            "default_language",
+            "variants_gzip",
+            "created_at",
+        ],
+    ),
+    (
+        "sent_messages",
+        &[
+            "id",
+            "chat_id",
+            "message_id",
+            "text",
+            "is_pinned",
+            "from_platform",
+            "message_type",
+            "created_at",
+            "updated_at",
+        ],
+    ),
+    (
+        "telegram_chat_auto_recaps_subscribers",
+        &["id", "chat_id", "user_id", "created_at", "updated_at"],
+    ),
+    (
+        "telegram_chat_feature_flags",
+        &[
+            "id",
+            "chat_id",
+            "chat_type",
+            "chat_title",
+            "feature_chat_histories_recap",
+            "feature_language",
+            "created_at",
+            "updated_at",
+        ],
+    ),
+    (
+        "telegram_chat_recaps_options",
+        &[
+            "id",
+            "chat_id",
+            "auto_recap_send_mode",
+            "manual_recap_rate_per_seconds",
+            "auto_recap_rates_per_day",
+            "pin_auto_recap_message",
+            "created_at",
+            "updated_at",
+        ],
+    ),
 ];
 
 /// The exact reaction vocabulary shared by both feedback tables.
@@ -172,8 +174,6 @@ const REACTION_TABLES: [&str; 2] = [
 #[tokio::test]
 async fn the_application_migrator_creates_every_parity_table_on_a_fresh_database() {
     let fixture = SchemaFixture::new();
-    // A single bootstrap and no test-owned SQL: the migration list must carry
-    // 0003 for any of this to exist.
     let pool = fixture.bootstrap().await;
 
     for (table, _) in PARITY_TABLES {
@@ -183,20 +183,31 @@ async fn the_application_migrator_creates_every_parity_table_on_a_fresh_database
         );
     }
 
-    // The pre-existing tables from 0001 and 0002 are still applied in order.
-    assert!(table_exists(&pool, "chat_histories").await);
-    assert!(table_exists(&pool, "recap_configs").await);
-    assert!(
-        column(&pool, "recap_configs", "auto_recap_rates_per_day")
+    let tables: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
+            .fetch_all(&pool)
             .await
-            .is_some(),
-        "0002 must still run before 0003"
+            .expect("list the bootstrapped tables");
+    assert_eq!(tables, PARITY_TABLES.map(|(name, _)| name));
+    for obsolete in ["chats", "recap_configs", "recap_logs"] {
+        assert!(
+            !table_exists(&pool, obsolete).await,
+            "{obsolete} is obsolete"
+        );
+    }
+    assert!(
+        column(
+            &pool,
+            "telegram_chat_recaps_options",
+            "auto_recap_rates_per_day"
+        )
+        .await
+        .is_some()
     );
     assert!(
         column(&pool, "chat_histories", "chatted_at")
             .await
-            .is_some(),
-        "0003 must run after 0001 created chat_histories"
+            .is_some()
     );
 }
 
@@ -250,12 +261,12 @@ async fn every_parity_table_uses_a_text_identifier_as_its_only_primary_key() {
 }
 
 #[tokio::test]
-async fn unix_millisecond_timestamps_are_non_null_and_default_to_zero() {
+async fn unix_millisecond_timestamps_are_non_null_without_sql_defaults() {
     let fixture = SchemaFixture::new();
     let pool = fixture.bootstrap().await;
 
     for (table, expected) in PARITY_TABLES {
-        for name in ["created_at", "updated_at"] {
+        for name in ["created_at", "updated_at", "chatted_at"] {
             if !expected.contains(&name) {
                 continue;
             }
@@ -265,7 +276,7 @@ async fn unix_millisecond_timestamps_are_non_null_and_default_to_zero() {
             assert!(timestamp.not_null, "{table}.{name} must be NOT NULL");
             assert_eq!(
                 timestamp.default_value.as_deref(),
-                Some("0"),
+                None,
                 "{table}.{name} is a repository-populated Unix-millisecond column"
             );
         }
@@ -285,7 +296,7 @@ async fn unix_millisecond_timestamps_are_non_null_and_default_to_zero() {
 }
 
 #[tokio::test]
-async fn feature_flag_chat_type_is_the_only_new_column_without_a_default() {
+async fn feature_flags_and_reactions_require_explicit_go_fields_and_default_reactions() {
     let fixture = SchemaFixture::new();
     let pool = fixture.bootstrap().await;
 
@@ -317,41 +328,113 @@ async fn feature_flag_chat_type_is_the_only_new_column_without_a_default() {
 }
 
 // ---------------------------------------------------------------------------
-// Additivity
+// Go history keys and required fields
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn chat_histories_keeps_its_integer_primary_key_and_every_old_column() {
+async fn chat_histories_uses_uuid_text_and_omits_the_old_rust_only_columns() {
     let fixture = SchemaFixture::new();
     let pool = fixture.bootstrap().await;
 
     let id = column(&pool, "chat_histories", "id")
         .await
         .expect("chat_histories keeps its id");
-    assert_eq!(id.declared_type.to_ascii_uppercase(), "INTEGER");
+    assert_eq!(id.declared_type.to_ascii_uppercase(), "TEXT");
     assert_eq!(id.primary_key_position, 1);
+    assert!(id.not_null);
+    assert_eq!(id.default_value, None);
 
-    for name in PRESERVED_CHAT_HISTORY_COLUMNS {
+    for name in [
+        "from_id",
+        "from_full_name",
+        "from_username",
+        "kind",
+        "media_url",
+    ] {
         assert!(
-            column(&pool, "chat_histories", name).await.is_some(),
-            "the additive migration must preserve chat_histories.{name}"
+            column(&pool, "chat_histories", name).await.is_none(),
+            "the Go schema has no chat_histories.{name}"
         );
     }
 }
 
 #[tokio::test]
-async fn chat_histories_gains_the_go_parity_columns_without_a_unique_constraint() {
+async fn a_legacy_integer_history_key_is_rejected_before_any_schema_or_data_change() {
+    let fixture = SchemaFixture::new();
+    sqlx::any::install_default_drivers();
+    let pool = AnyPool::connect(&fixture.database_url())
+        .await
+        .expect("open the legacy database");
+    sqlx::query(
+        "CREATE TABLE chat_histories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
+            message_id INTEGER NOT NULL, kind TEXT NOT NULL, created_at INTEGER NOT NULL
+         )",
+    )
+    .execute(&pool)
+    .await
+    .expect("create the legacy integer key");
+    sqlx::query(
+        "INSERT INTO chat_histories (id, chat_id, message_id, kind, created_at)
+         VALUES (17, -900, 5, 'text', 1700000000000)",
+    )
+    .execute(&pool)
+    .await
+    .expect("store a legacy row");
+
+    let schema = "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name";
+    let before: Vec<String> = sqlx::query_scalar(schema).fetch_all(&pool).await.unwrap();
+    for allow_empty in [false, true] {
+        let config = DbConfig {
+            postgres_url: None,
+            sqlite_file: Some(fixture.database_url()),
+            allow_empty,
+        };
+        let Err(error) = Database::connect_from_env(&config).await else {
+            panic!("the old Rust integer key must block startup");
+        };
+        assert_eq!(
+            error.to_string(),
+            "unsupported SQLite schema: chat_histories.id must use the Go UUID primary key"
+        );
+    }
+    let after: Vec<String> = sqlx::query_scalar(schema).fetch_all(&pool).await.unwrap();
+    assert_eq!(after, before, "startup must fail before DDL");
+    let rows: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM chat_histories WHERE chat_id = -900 AND message_id = 5
+         AND kind = 'text' AND created_at = 1700000000000",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, [17]);
+}
+
+#[tokio::test]
+async fn chat_histories_has_the_go_defaults_without_a_unique_constraint() {
     let fixture = SchemaFixture::new();
     let pool = fixture.bootstrap().await;
 
-    for name in ADDED_CHAT_HISTORY_COLUMNS {
-        let added = column(&pool, "chat_histories", name)
-            .await
-            .unwrap_or_else(|| panic!("chat_histories.{name} must be added"));
-        assert!(added.not_null, "chat_histories.{name} must be NOT NULL");
-        assert!(
-            added.default_value.is_some(),
-            "chat_histories.{name} needs a default so the ALTER can run on existing rows"
+    for info in table_columns(&pool, "chat_histories").await {
+        let name = info.name.as_str();
+        assert!(info.not_null, "chat_histories.{name} must be NOT NULL");
+        let expected = match name {
+            "id" | "chatted_at" | "created_at" | "updated_at" => None,
+            "chat_title"
+            | "chat_type"
+            | "username"
+            | "full_name"
+            | "text"
+            | "replied_to_full_name"
+            | "replied_to_username"
+            | "replied_to_text"
+            | "replied_to_chat_type" => Some("''"),
+            _ => Some("0"),
+        };
+        assert_eq!(
+            info.default_value.as_deref(),
+            expected,
+            "chat_histories.{name}"
         );
     }
 
@@ -370,13 +453,12 @@ async fn only_feature_flags_and_recaps_options_declare_a_unique_chat_id() {
 
     for (table, _) in PARITY_TABLES {
         let declared = unique_constraint_columns(&pool, table).await;
-        let expected: Vec<Vec<String>> = if matches!(
-            table,
-            "telegram_chat_feature_flags" | "telegram_chat_recaps_options"
-        ) {
-            vec![vec!["chat_id".to_owned()]]
-        } else {
-            Vec::new()
+        let expected: Vec<Vec<String>> = match table {
+            "telegram_chat_feature_flags" | "telegram_chat_recaps_options" => {
+                vec![vec!["chat_id".to_owned()]]
+            }
+            "recap_language_variants" => vec![vec!["token".to_owned()]],
+            _ => Vec::new(),
         };
         assert_eq!(
             declared, expected,
@@ -405,7 +487,8 @@ async fn no_parity_table_declares_a_foreign_key() {
 
 async fn insert_feature_flag(pool: &AnyPool, id: &str, chat_id: i64) -> sqlx::Result<()> {
     sqlx::query(
-        "INSERT INTO telegram_chat_feature_flags (id, chat_id, chat_type) VALUES ($1, $2, $3)",
+        "INSERT INTO telegram_chat_feature_flags (id, chat_id, chat_type, created_at, updated_at)
+         VALUES ($1, $2, $3, 1700000000000, 1700000000000)",
     )
     .bind(id)
     .bind(chat_id)
@@ -416,12 +499,15 @@ async fn insert_feature_flag(pool: &AnyPool, id: &str, chat_id: i64) -> sqlx::Re
 }
 
 async fn insert_recaps_option(pool: &AnyPool, id: &str, chat_id: i64) -> sqlx::Result<()> {
-    sqlx::query("INSERT INTO telegram_chat_recaps_options (id, chat_id) VALUES ($1, $2)")
-        .bind(id)
-        .bind(chat_id)
-        .execute(pool)
-        .await
-        .map(|_| ())
+    sqlx::query(
+        "INSERT INTO telegram_chat_recaps_options (id, chat_id, created_at, updated_at)
+         VALUES ($1, $2, 1700000000000, 1700000000000)",
+    )
+    .bind(id)
+    .bind(chat_id)
+    .execute(pool)
+    .await
+    .map(|_| ())
 }
 
 async fn insert_reaction(
@@ -431,7 +517,8 @@ async fn insert_reaction(
     reaction: &str,
 ) -> sqlx::Result<()> {
     sqlx::query(&format!(
-        "INSERT INTO {table} (id, chat_id, log_id, user_id, \"type\") VALUES ($1, $2, $3, $4, $5)"
+        "INSERT INTO {table} (id, chat_id, log_id, user_id, \"type\", created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, 1700000000000, 1700000000000)"
     ))
     .bind(id)
     .bind(-1_001_234_567_890_i64)
@@ -483,8 +570,8 @@ async fn duplicate_tuples_are_accepted_where_go_stays_non_unique() {
 
     for id in ["subscriber-1", "subscriber-2"] {
         sqlx::query(
-            "INSERT INTO telegram_chat_auto_recaps_subscribers (id, chat_id, user_id)
-             VALUES ($1, $2, $3)",
+            "INSERT INTO telegram_chat_auto_recaps_subscribers (id, chat_id, user_id, created_at, updated_at)
+             VALUES ($1, $2, $3, 1700000000000, 1700000000000)",
         )
         .bind(id)
         .bind(-100_i64)
@@ -503,28 +590,109 @@ async fn duplicate_tuples_are_accepted_where_go_stays_non_unique() {
     }
 
     for id in ["sent-1", "sent-2"] {
-        sqlx::query("INSERT INTO sent_messages (id, chat_id, message_id) VALUES ($1, $2, $3)")
-            .bind(id)
-            .bind(-100_i64)
-            .bind(4_242_i64)
-            .execute(&pool)
-            .await
-            .expect("sent_messages(chat_id, message_id) stays non-unique");
+        sqlx::query(
+            "INSERT INTO sent_messages (id, chat_id, message_id, created_at, updated_at)
+         VALUES ($1, $2, $3, 1700000000000, 1700000000000)",
+        )
+        .bind(id)
+        .bind(-100_i64)
+        .bind(4_242_i64)
+        .execute(&pool)
+        .await
+        .expect("sent_messages(chat_id, message_id) stays non-unique");
     }
 
-    for _ in 0..2 {
+    for id in [
+        "00000000-0000-4000-8000-000000000001",
+        "00000000-0000-4000-8000-000000000002",
+    ] {
         sqlx::query(
-            "INSERT INTO chat_histories (chat_id, message_id, kind, created_at)
-             VALUES ($1, $2, $3, $4)",
+            "INSERT INTO chat_histories (chat_id, message_id, id, created_at, chatted_at, updated_at)
+             VALUES ($1, $2, $3, $4, $4, $4)",
         )
         .bind(-100_i64)
         .bind(11_i64)
-        .bind("text")
+        .bind(id)
         .bind(1_700_000_000_000_i64)
         .execute(&pool)
         .await
         .expect("chat histories stay non-unique");
     }
+}
+
+#[tokio::test]
+async fn recap_rows_without_reuse_metadata_keep_the_go_sentinels() {
+    let fixture = SchemaFixture::new();
+    let pool = fixture.bootstrap().await;
+    sqlx::query(
+        "INSERT INTO log_chat_histories_recaps (id, chat_id, created_at, updated_at)
+         VALUES ('00000000-0000-4000-8000-000000000003', -900, 1700000000000, 1700000000000)",
+    )
+    .execute(&pool)
+    .await
+    .expect("a row without language or range is valid");
+    let row: (String, i64, i64, i64) = sqlx::query_as(
+        "SELECT language, first_message_id, last_message_id, reused_recap_count
+         FROM log_chat_histories_recaps",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("the omitted fields must have non-null defaults");
+    assert_eq!(row, (String::new(), 0, 0, 0));
+}
+
+#[tokio::test]
+async fn variants_index_chat_ids_but_only_tokens_must_be_unique_across_chats() {
+    let fixture = SchemaFixture::new();
+    let pool = fixture.bootstrap().await;
+    let indexes: Vec<String> = sqlx::query_scalar(
+        "SELECT i.name FROM pragma_index_list('recap_language_variants') AS i
+         JOIN pragma_index_info(i.name) AS c
+         WHERE i.\"unique\" = 0 AND i.partial = 0
+         GROUP BY i.name HAVING COUNT(*) = 1 AND MAX(c.name) = 'chat_id'",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("read unfiltered single-column indexes");
+    assert_eq!(indexes.len(), 1, "expected a non-unique chat_id index");
+
+    let bytes = vec![0x1f_u8, 0x8b, 0x08, 0, 0xff, 0, 0x80];
+    let insert = "INSERT INTO recap_language_variants
+                  (id, token, chat_id, default_language, variants_gzip, created_at)
+                  VALUES ($1, $2, $3, 'zh-TW', $4, 1700000000000)";
+    for (id, token) in [
+        ("00000000-0000-4000-8000-000000000004", "token_first1"),
+        ("00000000-0000-4000-8000-000000000005", "token_other2"),
+    ] {
+        sqlx::query(insert)
+            .bind(id)
+            .bind(token)
+            .bind(-900_i64)
+            .bind(bytes.clone())
+            .execute(&pool)
+            .await
+            .expect("distinct tokens for one chat");
+    }
+    let error = sqlx::query(insert)
+        .bind("00000000-0000-4000-8000-000000000006")
+        .bind("token_first1")
+        .bind(-901_i64)
+        .bind(vec![0_u8])
+        .execute(&pool)
+        .await
+        .expect_err("the same token in another chat must fail");
+    assert!(
+        error
+            .to_string()
+            .contains("UNIQUE constraint failed: recap_language_variants.token")
+    );
+    let stored: Vec<Vec<u8>> = sqlx::query_scalar(
+        "SELECT variants_gzip FROM recap_language_variants WHERE chat_id = -900",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("binary variant payloads");
+    assert_eq!(stored, [bytes.clone(), bytes]);
 }
 
 #[tokio::test]
@@ -534,16 +702,24 @@ async fn both_reaction_tables_accept_only_the_four_go_values() {
 
     for table in REACTION_TABLES {
         for (index, value) in REACTION_VALUES.iter().enumerate() {
+            assert_eq!(
+                ReactionType::from_stored(value).map(ReactionType::as_stored),
+                Some(*value)
+            );
             insert_reaction(&pool, table, &format!("{table}-ok-{index}"), value)
                 .await
                 .unwrap_or_else(|error| panic!("{table} must accept {value}: {error}"));
         }
 
         for rejected in ["", "NONE", "up-vote", "upvote", "unknown", "lmao "] {
-            insert_reaction(&pool, table, &format!("{table}-bad-{rejected}"), rejected)
+            assert_eq!(ReactionType::from_stored(rejected), None);
+            let error = insert_reaction(&pool, table, &format!("{table}-bad-{rejected}"), rejected)
                 .await
-                .err()
-                .unwrap_or_else(|| panic!("{table} must reject the reaction value {rejected:?}"));
+                .expect_err("invalid SQLite reaction");
+            assert!(
+                error.to_string().contains("CHECK constraint failed"),
+                "{table} {rejected:?}: {error}"
+            );
         }
     }
 }
@@ -555,7 +731,8 @@ async fn the_default_reaction_is_none_when_the_column_is_omitted() {
 
     for table in REACTION_TABLES {
         sqlx::query(&format!(
-            "INSERT INTO {table} (id, chat_id, log_id, user_id) VALUES ($1, $2, $3, $4)"
+            "INSERT INTO {table} (id, chat_id, log_id, user_id, created_at, updated_at)
+             VALUES ($1, $2, $3, $4, 1700000000000, 1700000000000)"
         ))
         .bind("defaulted")
         .bind(-100_i64)
@@ -588,21 +765,19 @@ async fn bootstrapping_the_same_database_twice_keeps_the_schema_and_the_data() {
         .await
         .expect("a row written before the restart");
     sqlx::query(
-        "INSERT INTO chat_histories (chat_id, message_id, kind, created_at, chatted_at)
-         VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO chat_histories (chat_id, message_id, id, created_at, chatted_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $5)",
     )
     .bind(-900_i64)
     .bind(5_i64)
-    .bind("text")
+    .bind("00000000-0000-4000-8000-000000000017")
     .bind(1_700_000_000_000_i64)
     .bind(1_700_000_000_000_i64)
     .execute(&first)
     .await
-    .expect("a history row written into a 0003 column before the restart");
+    .expect("a history row written before the restart");
     first.close().await;
 
-    // A restarted process re-runs every migration, including the non-idempotent
-    // SQLite ALTER TABLE statements, against the same file.
     let second = fixture.bootstrap().await;
 
     let surviving: i64 =
@@ -622,7 +797,7 @@ async fn bootstrapping_the_same_database_twice_keeps_the_schema_and_the_data() {
             .fetch_one(&second)
             .await
             .expect("chat histories survive the second bootstrap");
-    assert_eq!(history_rows, 1, "a repeated ALTER must not drop rows");
+    assert_eq!(history_rows, 1, "a restart must not drop rows");
 
     // Read the Unix-millisecond value as text: the sqlx `Any` driver narrows a
     // SQLite INTEGER to 32 bits on the scalar path, which would mask the value
@@ -633,10 +808,10 @@ async fn bootstrapping_the_same_database_twice_keeps_the_schema_and_the_data() {
     .bind(-900_i64)
     .fetch_one(&second)
     .await
-    .expect("the 0003 column keeps its value");
+    .expect("the time column keeps its value");
     assert_eq!(
         chatted_at, "1700000000000",
-        "a repeated ALTER must not reset an added column"
+        "a restart must not reset an added column"
     );
 
     for (table, expected) in PARITY_TABLES {
@@ -652,28 +827,16 @@ async fn bootstrapping_the_same_database_twice_keeps_the_schema_and_the_data() {
         );
     }
 
-    let history_columns: Vec<String> = table_columns(&second, "chat_histories")
-        .await
-        .into_iter()
-        .map(|column| column.name)
-        .collect();
-    for name in PRESERVED_CHAT_HISTORY_COLUMNS
-        .iter()
-        .chain(&ADDED_CHAT_HISTORY_COLUMNS)
-    {
-        assert!(
-            history_columns.contains(&(*name).to_string()),
-            "chat_histories.{name} must survive the second run"
-        );
-    }
+    let history_id: String =
+        sqlx::query_scalar("SELECT id FROM chat_histories WHERE chat_id = -900")
+            .fetch_one(&second)
+            .await
+            .expect("the original key survives");
+    assert_eq!(history_id, "00000000-0000-4000-8000-000000000017");
 }
 
 // ---------------------------------------------------------------------------
-// PostgreSQL source alignment
-//
-// No isolated PostgreSQL URL is supplied and no environment variable is read to
-// find one, so the PostgreSQL half is verified by comparing its declared
-// structure against the executed SQLite half.
+// Cross-engine source alignment, in addition to live PostgreSQL catalog tests.
 // ---------------------------------------------------------------------------
 
 /// Which migration a declaration came from.
@@ -710,11 +873,12 @@ fn normalize_type(engine: Engine, declared: &str) -> String {
     let declared = declared.to_ascii_uppercase();
     match engine {
         Engine::Sqlite => match declared.as_str() {
-            "TEXT" | "INTEGER" => declared,
+            "TEXT" | "INTEGER" | "BLOB" => declared,
             other => panic!("unexpected SQLite type {other}"),
         },
         Engine::Postgres => match declared.as_str() {
-            "UUID" | "TEXT" => "TEXT".to_owned(),
+            "UUID" | "TEXT" | "VARCHAR" => "TEXT".to_owned(),
+            "BYTEA" => "BLOB".to_owned(),
             "SMALLINT" | "INTEGER" | "BIGINT" | "BOOLEAN" => "INTEGER".to_owned(),
             other => panic!("unmapped PostgreSQL type {other}"),
         },
@@ -814,29 +978,10 @@ fn created_tables(engine: Engine, sql: &str) -> Vec<(String, Vec<ColumnSpec>)> {
     tables
 }
 
-/// Every `ALTER TABLE ... ADD COLUMN`, as a table plus a normalised column spec.
-fn altered_columns(engine: Engine, sql: &str) -> Vec<(String, ColumnSpec)> {
-    sql.lines()
-        .filter_map(|line| {
-            let rest = line
-                .trim()
-                .trim_end_matches(';')
-                .strip_prefix("ALTER TABLE ")?;
-            let (table, tail) = rest.split_once(' ')?;
-            let tail = tail.trim();
-            // PostgreSQL guards the ALTER; SQLite has no such syntax.
-            let tail = tail
-                .strip_prefix("ADD COLUMN IF NOT EXISTS ")
-                .or_else(|| tail.strip_prefix("ADD COLUMN "))?;
-            Some((table.to_owned(), parse_column_spec(engine, tail)))
-        })
-        .collect()
-}
-
 #[tokio::test]
 async fn the_two_migrations_declare_the_same_normalized_column_specifications() {
     let postgres = created_tables(Engine::Postgres, PARITY_MIGRATION_POSTGRES);
-    let sqlite = created_tables(Engine::Sqlite, PARITY_MIGRATION_SQLITE);
+    let mut sqlite = created_tables(Engine::Sqlite, PARITY_MIGRATION_SQLITE);
 
     assert_eq!(
         postgres.len(),
@@ -854,7 +999,16 @@ async fn the_two_migrations_declare_the_same_normalized_column_specifications() 
             .collect::<Vec<_>>()
     );
 
-    // Type, nullability, default, uniqueness, key, and CHECK all compared.
+    // Go uses a VARCHAR enum without a database CHECK. SQLite keeps its
+    // existing CHECK. Both exact vocabularies are tested separately below.
+    for (table, columns) in &mut sqlite {
+        for column in columns {
+            assert!(column.not_null, "{table}.{} must be NOT NULL", column.name);
+            if REACTION_TABLES.contains(&table.as_str()) && column.name == "type" {
+                assert!(column.check.take().is_some(), "missing SQLite CHECK");
+            }
+        }
+    }
     assert_eq!(
         postgres, sqlite,
         "the two migrations drifted in more than a legitimate backend spelling"
@@ -870,50 +1024,52 @@ async fn the_two_migrations_declare_the_same_normalized_column_specifications() 
 }
 
 #[tokio::test]
-async fn the_two_migrations_extend_chat_histories_with_the_same_specifications() {
-    let postgres = altered_columns(Engine::Postgres, PARITY_MIGRATION_POSTGRES);
-    let sqlite = altered_columns(Engine::Sqlite, PARITY_MIGRATION_SQLITE);
-
-    assert_eq!(
-        postgres, sqlite,
-        "the added chat_histories columns drifted between engines"
-    );
-    assert_eq!(
-        postgres
+async fn the_two_migrations_create_full_chat_histories_without_altering_existing_tables() {
+    for (engine, migration) in [
+        (Engine::Postgres, PARITY_MIGRATION_POSTGRES),
+        (Engine::Sqlite, PARITY_MIGRATION_SQLITE),
+    ] {
+        assert!(!migration.to_ascii_uppercase().contains("ALTER TABLE"));
+        let tables = created_tables(engine, migration);
+        let (_, history) = tables
             .iter()
-            .map(|(table, column)| (table.as_str(), column.name.as_str()))
-            .collect::<Vec<_>>(),
-        ADDED_CHAT_HISTORY_COLUMNS
-            .iter()
-            .map(|column| ("chat_histories", *column))
-            .collect::<Vec<_>>()
-    );
-
-    // Every added column must be safe to apply to existing rows.
-    for (_, column) in &postgres {
-        assert!(
-            column.not_null,
-            "chat_histories.{} must be NOT NULL",
-            column.name
+            .find(|(name, _)| name == "chat_histories")
+            .unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .map(|column| column.name.as_str())
+                .collect::<Vec<_>>(),
+            PARITY_TABLES[0].1
         );
-        assert!(
-            column.default_value.is_some(),
-            "chat_histories.{} needs a default for the ALTER to succeed",
-            column.name
-        );
-        assert!(!column.unique, "chat histories stay non-unique");
-        assert!(!column.primary_key, "the integer key must not be touched");
+        for column in history {
+            assert!(
+                column.not_null,
+                "chat_histories.{} must be NOT NULL",
+                column.name
+            );
+            assert_eq!(
+                column.default_value.is_none(),
+                matches!(
+                    column.name.as_str(),
+                    "id" | "created_at" | "updated_at" | "chatted_at"
+                ),
+                "unexpected default on chat_histories.{}",
+                column.name
+            );
+            assert!(!column.unique, "chat histories stay non-unique");
+            assert_eq!(column.primary_key, column.name == "id");
+        }
     }
 }
 
 /// Every Go `field.Int` column this slice declares.
 ///
-/// ent v0.13.1 maps `field.TypeInt` and `field.TypeInt64` onto the same
-/// PostgreSQL type, `bigint` (`dialect/sql/schema/postgres.go` lines 344-351), so
+/// The pinned Go PostgreSQL schema maps both integer widths to BIGINT, so
 /// a `field.Int` column must not be narrowed to `INTEGER`. The normalized
 /// cross-engine comparison folds `BIGINT` and `INTEGER` onto one SQLite spelling
 /// and therefore cannot see this drift on its own.
-const POSTGRES_BIGINT_FIELD_INT_COLUMNS: [(&str, &str); 16] = [
+const POSTGRES_BIGINT_FIELD_INT_COLUMNS: [(&str, &str); 17] = [
     ("telegram_chat_recaps_options", "auto_recap_send_mode"),
     ("telegram_chat_recaps_options", "auto_recap_rates_per_day"),
     ("chat_histories", "from_platform"),
@@ -922,6 +1078,7 @@ const POSTGRES_BIGINT_FIELD_INT_COLUMNS: [(&str, &str); 16] = [
     ("log_chat_histories_recaps", "completion_token_usage"),
     ("log_chat_histories_recaps", "total_token_usage"),
     ("log_chat_histories_recaps", "recap_type"),
+    ("log_chat_histories_recaps", "reused_recap_count"),
     ("sent_messages", "message_id"),
     ("sent_messages", "from_platform"),
     ("sent_messages", "message_type"),
@@ -964,25 +1121,6 @@ fn declared_types(sql: &str) -> Vec<(String, String, String)> {
         }
         if trimmed.starts_with(')') {
             table = None;
-            continue;
-        }
-        if let Some(rest) = trimmed.trim_end_matches(';').strip_prefix("ALTER TABLE ") {
-            let Some((altered, tail)) = rest.split_once(' ') else {
-                continue;
-            };
-            let tail = tail.trim();
-            let tail = tail
-                .strip_prefix("ADD COLUMN IF NOT EXISTS ")
-                .or_else(|| tail.strip_prefix("ADD COLUMN "))
-                .unwrap_or(tail);
-            let mut parts = tail.split_whitespace();
-            if let (Some(name), Some(kind)) = (parts.next(), parts.next()) {
-                declared.push((
-                    altered.to_owned(),
-                    name.trim_matches('"').to_owned(),
-                    kind.to_ascii_uppercase(),
-                ));
-            }
             continue;
         }
 
@@ -1049,7 +1187,7 @@ async fn the_postgres_migration_declares_no_narrow_integer_column() {
 }
 
 #[tokio::test]
-async fn uniqueness_and_the_reaction_check_sit_exactly_where_go_puts_them() {
+async fn uniqueness_and_reaction_checks_match_each_database_contract() {
     for (engine, migration) in [
         (Engine::Postgres, PARITY_MIGRATION_POSTGRES),
         (Engine::Sqlite, PARITY_MIGRATION_SQLITE),
@@ -1068,6 +1206,7 @@ async fn uniqueness_and_the_reaction_check_sit_exactly_where_go_puts_them() {
         assert_eq!(
             unique,
             vec![
+                ("recap_language_variants".to_owned(), "token".to_owned()),
                 (
                     "telegram_chat_feature_flags".to_owned(),
                     "chat_id".to_owned()
@@ -1111,16 +1250,21 @@ async fn uniqueness_and_the_reaction_check_sit_exactly_where_go_puts_them() {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
-        assert_eq!(
-            checked,
-            REACTION_TABLES
+        let expected = match engine {
+            Engine::Postgres => Vec::new(),
+            Engine::Sqlite => REACTION_TABLES
                 .iter()
-                .map(|table| (
-                    (*table).to_owned(),
-                    "type".to_owned(),
-                    expected_check.clone()
-                ))
+                .map(|table| {
+                    (
+                        (*table).to_owned(),
+                        "type".to_owned(),
+                        expected_check.clone(),
+                    )
+                })
                 .collect::<Vec<_>>(),
+        };
+        assert_eq!(
+            checked, expected,
             "{engine:?} misplaced or reworded the reaction CHECK"
         );
     }
@@ -1166,7 +1310,7 @@ async fn a_drifted_declaration_is_detected_by_the_normalizing_parser() {
 }
 
 #[tokio::test]
-async fn the_postgres_migration_keeps_uuid_identifiers_and_the_shared_check_vocabulary() {
+async fn the_postgres_migration_keeps_uuid_identifiers_and_leaves_reaction_validation_to_rust() {
     for (table, _) in PARITY_TABLES {
         assert!(
             PARITY_MIGRATION_POSTGRES.contains(&format!("CREATE TABLE IF NOT EXISTS {table}")),
@@ -1176,7 +1320,7 @@ async fn the_postgres_migration_keeps_uuid_identifiers_and_the_shared_check_voca
 
     assert_eq!(
         PARITY_MIGRATION_POSTGRES
-            .matches("id UUID PRIMARY KEY")
+            .matches("id UUID NOT NULL PRIMARY KEY")
             .count(),
         PARITY_TABLES.len(),
         "every PostgreSQL identifier is a UUID primary key"
@@ -1203,12 +1347,24 @@ async fn the_postgres_migration_keeps_uuid_identifiers_and_the_shared_check_voca
         .map(|value| format!("'{value}'"))
         .collect::<Vec<_>>()
         .join(", ");
-    for migration in [PARITY_MIGRATION_POSTGRES, PARITY_MIGRATION_SQLITE] {
-        assert_eq!(
-            migration.matches(&check).count(),
-            REACTION_TABLES.len(),
-            "both reaction tables must share one CHECK vocabulary"
-        );
+    assert_eq!(
+        PARITY_MIGRATION_SQLITE.matches(&check).count(),
+        REACTION_TABLES.len(),
+        "both SQLite reaction tables must share one CHECK vocabulary"
+    );
+    assert!(
+        !PARITY_MIGRATION_POSTGRES
+            .to_ascii_uppercase()
+            .contains("CHECK (")
+    );
+    for (table, column, kind) in declared_types(PARITY_MIGRATION_POSTGRES) {
+        if REACTION_TABLES.contains(&table.as_str()) {
+            match column.as_str() {
+                "type" => assert_eq!(kind, "VARCHAR"),
+                "log_id" => assert_eq!(kind, "UUID"),
+                _ => {}
+            }
+        }
     }
 }
 
