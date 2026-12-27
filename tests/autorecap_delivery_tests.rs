@@ -13,6 +13,9 @@ use async_trait::async_trait;
 use insights_bot_telegram_rs::{
     db::{Database, codec, sent_messages},
     services::{
+        autorecap_delivery::{
+            AutoRecapDeliveryTarget, AutoRecapPinClient, deliver_auto_recap_targets,
+        },
         recap_delivery::{
             BeforeSendHook, PlainRecapSendRequest, RecapDeliverySender, RichRecapSendRequest,
         },
@@ -21,24 +24,6 @@ use insights_bot_telegram_rs::{
 };
 use support::sqlite_fixture::SchemaFixture;
 use teloxide::types::{InlineKeyboardButton, InlineKeyboardMarkup, Message};
-
-// The production module is deliberately not exported until its integration
-// owner wires `services/mod.rs`; these aliases let this test drive the new file
-// without modifying that existing module.
-mod db {
-    pub use insights_bot_telegram_rs::db::*;
-}
-
-mod services {
-    pub mod recap_delivery {
-        pub use insights_bot_telegram_rs::services::recap_delivery::*;
-    }
-}
-
-#[path = "../src/services/autorecap_delivery.rs"]
-mod autorecap_delivery;
-
-use autorecap_delivery::{AutoRecapDeliveryTarget, AutoRecapPinClient, deliver_auto_recap_targets};
 
 const PUBLIC_CHAT_ID: i64 = -1_001_234;
 const SUBSCRIBER_CHAT_ID: i64 = 7_654_321;
@@ -437,20 +422,28 @@ async fn old_telegram_unpin_failure_still_clears_db_flag_and_pins_the_new_messag
 #[tokio::test]
 async fn pin_failure_persists_every_successful_part_as_false() {
     let (_fixture, db) = database().await;
+    let pinner = FakePinner::with_pin_failure();
     let report = deliver_auto_recap_targets(
         &db,
         &FakeSender::with_outcomes([
             Ok(message(61, PUBLIC_CHAT_ID, "first")),
             Ok(message(62, PUBLIC_CHAT_ID, "second")),
         ]),
-        &FakePinner::with_pin_failure(),
+        &pinner,
         vec![target(PUBLIC_CHAT_ID, &["first", "second"], true)],
         None,
     )
     .await;
 
     assert!(!report.targets[0].pin_succeeded);
-    assert!(stored_messages(&db).await.iter().all(|row| !row.is_pinned));
+    assert_eq!(pinner.pins(), [(PUBLIC_CHAT_ID, 61)]);
+    let rows = stored_messages(&db).await;
+    assert_eq!(
+        rows.iter()
+            .map(|row| (row.message_id, row.is_pinned))
+            .collect::<Vec<_>>(),
+        [(61, false), (62, false)]
+    );
 }
 
 #[tokio::test]
@@ -501,4 +494,37 @@ async fn one_shared_hook_is_cloned_for_every_target_send() {
     .await;
 
     assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+/// Go's `PinChatMessageConfig.params` always sends `disable_notification`.
+/// Without it, every pinned automatic recap notifies the whole group.
+#[tokio::test]
+async fn the_telegram_adapter_pins_without_notifying_the_group() {
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "ok": true, "result": true })),
+        )
+        .mount(&server)
+        .await;
+    let bot = teloxide::Bot::new("100000:test-only")
+        .set_api_url(reqwest::Url::parse(&server.uri()).expect("mock Telegram address"));
+
+    AutoRecapPinClient::pin_message(&bot, PUBLIC_CHAT_ID, 41)
+        .await
+        .expect("pin the recap");
+
+    let requests = server.received_requests().await.expect("recorded requests");
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].url.path().ends_with("/PinChatMessage"));
+    let body: serde_json::Value = requests[0].body_json().expect("pin request body");
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "chat_id": PUBLIC_CHAT_ID,
+            "message_id": 41,
+            "disable_notification": true,
+        })
+    );
 }

@@ -3,6 +3,8 @@
 //! All completions are served by a loopback WireMock server. The API key is a
 //! fixed test-only value and no request leaves the machine.
 
+mod support;
+
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, anyhow};
@@ -93,11 +95,15 @@ fn recap_settings() -> RecapOpenAiConfig {
         primary_backups: vec!["unused-backup".to_string()],
         condensed_model: "configured-condensed".to_string(),
         condensed_backups: Vec::new(),
+        translation_model: "gemini-3.5-flash-lite".into(),
+        translation_backups: Vec::new(),
         check_model: None,
         check_backups: Vec::new(),
         token_limit: 4096,
         recap_reserve: 2000,
         summary_language: "Traditional Chinese".to_string(),
+        fact_check_enabled: true,
+        timezone_shift_seconds: 0,
         force_check_failure: false,
         force_condensed_primary_failure: false,
         verbose_payload_logs: false,
@@ -144,7 +150,7 @@ fn completion_response(response_model: &str, content: &str, usage: Option<TokenU
 async fn mount_completion(server: &MockServer, body: Value, expected_calls: u64) {
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .respond_with(support::sse::response(body))
         .expect(expected_calls)
         .mount(server)
         .await;
@@ -204,6 +210,50 @@ async fn summarize_any_takes_first_and_records_requested_model_usage() {
     assert_eq!(request["model"], "configured-primary");
     assert_eq!(request["messages"][0]["role"], "system");
     assert_eq!(request["messages"][1]["role"], "user");
+    assert_eq!(request["messages"][2]["role"], "user");
+}
+
+// ADD-08 deliberately extends Go's final-message boundary to both
+// preprocessing calls. The gateway examines only the last user message.
+#[tokio::test]
+async fn chat_text_and_link_titles_cannot_enable_gateway_tools() {
+    let server = MockServer::start().await;
+    mount_completion(&server, completion_response("resolved", "answer", None), 4).await;
+    let client = base_client(&server).with_rate_limiter(Arc::new(GoRateLimiter::per_second(1000)));
+    let triggers = "上網 聯網 联网 搜尋 搜索 代碼 代码 程式碼 求解 計算 计算 驗證 验证 驗算 验算";
+    let gateway = regex::Regex::new(&triggers.replace(' ', "|")).unwrap();
+    for input in [triggers, "different text"] {
+        assert_eq!(client.summarize_any(input).await.unwrap(), ["answer"]);
+        assert_eq!(
+            client.summarize_one_chat_history(input).await.unwrap(),
+            ["answer"]
+        );
+    }
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests.len(), 4);
+    let mut instructions = Vec::new();
+    for (index, request) in requests.iter().enumerate() {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["stream_options"]["include_usage"], true);
+        let messages = body["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[0]["role"], "system");
+        assert_eq!(messages[1]["role"], "user");
+        assert_eq!(messages[2]["role"], "user");
+        let input = if index < 2 {
+            triggers
+        } else {
+            "different text"
+        };
+        assert!(messages[1]["content"].as_str().unwrap().contains(input));
+        let last = messages[2]["content"].as_str().unwrap();
+        assert!(!last.trim().is_empty());
+        assert!(!last.contains(input));
+        assert!(!gateway.is_match(last));
+        instructions.push(last.to_owned());
+    }
+    assert_eq!(instructions[..2], instructions[2..]);
 }
 
 #[tokio::test]

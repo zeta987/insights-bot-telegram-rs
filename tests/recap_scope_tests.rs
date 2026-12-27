@@ -1,67 +1,15 @@
+mod support;
+
 use insights_bot_telegram_rs::{
     bot::commands::{Command, parse_go_command},
     db::{
-        Database, DbBackend, chat_history, migration, models::MessageKind, models::RecapConfig,
-        recap_config,
+        chat_history, feature_flags, migration, models::NewTelegramChatHistory, recap_options,
+        sent_messages,
     },
 };
-use sqlx::{AnyPool, any::AnyPoolOptions};
+use support::persistence::for_each_database;
 use teloxide::utils::command::BotCommands;
-
-async fn setup_sqlite_pool() -> AnyPool {
-    sqlx::any::install_default_drivers();
-    let pool = AnyPoolOptions::new()
-        .max_connections(1)
-        .connect("sqlite::memory:")
-        .await
-        .expect("sqlite memory pool");
-
-    // Run every migration: the parity tables the chat migration touches are
-    // created by 0003.
-    let migrations = [
-        include_str!("../migrations/sqlite/0001_init.sql"),
-        include_str!("../migrations/sqlite/0002_recap_config_extensions.sql"),
-        include_str!("../migrations/sqlite/0003_rich_recap_parity.sql"),
-    ];
-
-    for migration_sql in migrations {
-        for statement in migration_sql.split(';') {
-            let stmt: String = statement
-                .lines()
-                .filter(|line| {
-                    let trimmed = line.trim();
-                    !trimmed.is_empty() && !trimmed.starts_with("--")
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            let stmt = stmt.trim();
-            if stmt.is_empty() {
-                continue;
-            }
-            if let Err(err) = sqlx::query(stmt).execute(&pool).await {
-                let msg = err.to_string();
-                if !msg.contains("duplicate column") {
-                    panic!("migration failed: {msg}");
-                }
-            }
-        }
-    }
-
-    pool
-}
-
-fn default_config(chat_id: i64) -> RecapConfig {
-    RecapConfig {
-        chat_id,
-        enabled: true,
-        auto_recap_enabled: false,
-        last_recap_at: None,
-        updated_at: None,
-        auto_recap_rates_per_day: 4,
-        pin_auto_recap_message: false,
-        last_pinned_message_id: None,
-    }
-}
+use uuid::Uuid;
 
 #[test]
 fn command_surface_only_lists_supported_commands() {
@@ -74,8 +22,6 @@ fn command_surface_only_lists_supported_commands() {
         "/configure_recap",
         "/recap_forwarded_start",
         "/recap_forwarded",
-        "/subscribe_recap",
-        "/unsubscribe_recap",
     ] {
         assert!(
             descriptions.contains(supported),
@@ -85,16 +31,28 @@ fn command_surface_only_lists_supported_commands() {
 
     assert!(Command::parse("/recap_forwarded_start", "TestBot").is_ok());
     assert!(Command::parse("/recap_forwarded", "TestBot").is_ok());
+    for hidden in ["/subscribe_recap", "/unsubscribe_recap"] {
+        assert!(!descriptions.contains(hidden));
+        assert!(Command::parse(hidden, "TestBot").is_ok());
+    }
+    for removed in ["/smr", "/language", "/language@TestBot"] {
+        assert!(!descriptions.contains(removed));
+        assert!(Command::parse(removed, "TestBot").is_err());
+        assert!(parse_go_command(removed, "TestBot").is_none());
+    }
 }
 
 #[test]
-fn go_command_parser_ignores_mentions_and_forwarded_arguments() {
+fn go_command_parser_checks_mentions_and_ignores_forwarded_command_arguments() {
+    // Go 91184ab dispatcher.go:163–184 filters a different bot's commands.
+    assert!(parse_go_command("/recap_forwarded_start@OtherBot ignored", "TestBot").is_none());
+    assert!(parse_go_command("/recap_forwarded@OtherBot ignored", "TestBot").is_none());
     assert!(matches!(
-        parse_go_command("/recap_forwarded_start@OtherBot ignored", "TestBot"),
+        parse_go_command("/recap_forwarded_start@TestBot ignored", "TestBot"),
         Some(Command::RecapForwardedStart)
     ));
     assert!(matches!(
-        parse_go_command("/recap_forwarded@OtherBot ignored", "TestBot"),
+        parse_go_command("/recap_forwarded@TestBot ignored", "TestBot"),
         Some(Command::RecapForwarded)
     ));
 }
@@ -113,299 +71,272 @@ fn start_command_preserves_the_deep_link_argument_for_handler_validation() {
 
 #[tokio::test]
 async fn disabled_chat_blocks_message_capture_and_auto_recap_listing() {
-    let pool = setup_sqlite_pool().await;
-
-    let cfg = RecapConfig {
-        enabled: false,
-        auto_recap_enabled: true,
-        ..default_config(42)
-    };
-    recap_config::upsert_recap_config(&pool, &cfg)
-        .await
-        .expect("config insert should succeed");
-
-    assert!(
-        !chat_history::is_recap_enabled(&pool, 42)
+    for_each_database(async |_, db| {
+        // Go uses the same feature flag for capture and scheduling. Stored
+        // scheduling options must not enable a disabled chat.
+        recap_options::set_rates_per_day(&db, 42, 3).await.unwrap();
+        feature_flags::disable_recap(&db, 42, "group", "Group")
             .await
-            .expect("enablement lookup should succeed")
-    );
+            .unwrap();
 
-    let all = recap_config::list_auto_recap_enabled(&pool)
-        .await
-        .expect("list should succeed");
-    assert!(
-        all.iter().all(|item| item.chat_id != 42),
-        "disabled chat must not appear in auto-recap list"
-    );
+        assert!(
+            !feature_flags::has_recap_enabled(&db, 42, "Group")
+                .await
+                .unwrap()
+        );
+        let all = feature_flags::list_recap_enabled_groups(&db).await.unwrap();
+        assert!(
+            all.iter().all(|item| item.chat_id != 42),
+            "disabled chat must not appear in auto-recap list"
+        );
+        let options = recap_options::find_one(&db, 42).await.unwrap().unwrap();
+        assert_eq!(options.auto_recap_rates_per_day, 3);
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn auto_recap_enabled_configs_are_listed() {
-    let pool = setup_sqlite_pool().await;
+    for_each_database(async |_, db| {
+        for chat_id in [1, 2, 3] {
+            feature_flags::enable_recap(&db, chat_id, "group", "Group")
+                .await
+                .unwrap();
+        }
+        let all = feature_flags::list_recap_enabled_groups(&db).await.unwrap();
+        let mut ids: Vec<_> = all.iter().map(|item| item.chat_id).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, [1, 2, 3]);
 
-    recap_config::upsert_recap_config(
-        &pool,
-        &RecapConfig {
-            enabled: true,
-            auto_recap_enabled: true,
-            last_recap_at: Some(100),
-            ..default_config(1)
-        },
-    )
-    .await
-    .expect("config insert should succeed");
-
-    recap_config::upsert_recap_config(
-        &pool,
-        &RecapConfig {
-            enabled: true,
-            auto_recap_enabled: false,
-            ..default_config(2)
-        },
-    )
-    .await
-    .expect("config insert should succeed");
-
-    recap_config::upsert_recap_config(
-        &pool,
-        &RecapConfig {
-            enabled: true,
-            auto_recap_enabled: true,
-            last_recap_at: None,
-            ..default_config(3)
-        },
-    )
-    .await
-    .expect("config insert should succeed");
-
-    let configs = recap_config::list_auto_recap_enabled(&pool)
-        .await
-        .expect("list should succeed");
-    let ids: Vec<i64> = configs.iter().map(|c| c.chat_id).collect();
-
-    assert!(ids.contains(&1), "auto-recap enabled chat should be listed");
-    assert!(ids.contains(&3), "auto-recap enabled chat should be listed");
-    assert!(
-        !ids.contains(&2),
-        "auto-recap disabled chat should not be listed"
-    );
+        feature_flags::disable_recap(&db, 2, "group", "Group")
+            .await
+            .unwrap();
+        let enabled = feature_flags::list_recap_enabled_groups(&db).await.unwrap();
+        let mut ids: Vec<_> = enabled.iter().map(|item| item.chat_id).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, [1, 3]);
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn frequency_and_pin_fields_round_trip() {
-    let pool = setup_sqlite_pool().await;
+    for_each_database(async |_, db| {
+        recap_options::set_rates_per_day(&db, 100, 3).await.unwrap();
+        recap_options::set_pin_enabled(&db, 100).await.unwrap();
+        sent_messages::create_auto_recap_message(&db, 100, 12345, "recap", true)
+            .await
+            .unwrap();
 
-    recap_config::upsert_recap_config(
-        &pool,
-        &RecapConfig {
-            auto_recap_rates_per_day: 3,
-            pin_auto_recap_message: true,
-            last_pinned_message_id: Some(12345),
-            ..default_config(100)
-        },
-    )
-    .await
-    .expect("upsert should succeed");
-
-    let cfg = recap_config::get_recap_config(&pool, 100)
-        .await
-        .expect("get should succeed")
-        .expect("config should exist");
-
-    assert_eq!(cfg.auto_recap_rates_per_day, 3);
-    assert!(cfg.pin_auto_recap_message);
-    assert_eq!(cfg.last_pinned_message_id, Some(12345));
+        let cfg = recap_options::find_one(&db, 100).await.unwrap().unwrap();
+        assert_eq!(cfg.auto_recap_rates_per_day, 3);
+        assert!(cfg.pin_auto_recap_message);
+        let pinned = sent_messages::find_latest_pinned(&db, 100).await.unwrap();
+        assert_eq!(pinned.message_id, 12345);
+        assert!(pinned.is_pinned);
+        assert_eq!(pinned.text, "recap");
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn set_auto_recap_rates_per_day_updates_correctly() {
-    let pool = setup_sqlite_pool().await;
-
-    recap_config::upsert_recap_config(&pool, &default_config(200))
-        .await
-        .expect("upsert should succeed");
-
-    recap_config::set_auto_recap_rates_per_day(&pool, 200, 2)
-        .await
-        .expect("set rates should succeed");
-
-    let cfg = recap_config::get_recap_config(&pool, 200)
-        .await
-        .expect("get should succeed")
-        .expect("config should exist");
-
-    assert_eq!(cfg.auto_recap_rates_per_day, 2);
+    for_each_database(async |_, db| {
+        let original = recap_options::find_one_or_create(&db, 200).await.unwrap();
+        recap_options::set_rates_per_day(&db, 200, 2).await.unwrap();
+        let cfg = recap_options::find_one(&db, 200).await.unwrap().unwrap();
+        assert_eq!(cfg.id, original.id);
+        assert_eq!(cfg.auto_recap_rates_per_day, 2);
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn set_pin_auto_recap_message_updates_correctly() {
-    let pool = setup_sqlite_pool().await;
-
-    recap_config::upsert_recap_config(&pool, &default_config(300))
-        .await
-        .expect("upsert should succeed");
-
-    recap_config::set_pin_auto_recap_message(&pool, 300, true)
-        .await
-        .expect("set pin should succeed");
-
-    let cfg = recap_config::get_recap_config(&pool, 300)
-        .await
-        .expect("get should succeed")
-        .expect("config should exist");
-
-    assert!(cfg.pin_auto_recap_message);
+    for_each_database(async |_, db| {
+        let original = recap_options::find_one_or_create(&db, 300).await.unwrap();
+        recap_options::set_pin_enabled(&db, 300).await.unwrap();
+        let cfg = recap_options::find_one(&db, 300).await.unwrap().unwrap();
+        assert_eq!(cfg.id, original.id);
+        assert!(cfg.pin_auto_recap_message);
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn default_config_has_expected_values() {
-    let pool = setup_sqlite_pool().await;
-
-    let cfg = recap_config::get_or_create_recap_config(&pool, 999)
-        .await
-        .expect("get_or_create should succeed");
-
-    assert_eq!(
-        cfg.auto_recap_rates_per_day, 4,
-        "default frequency should be 4x/day"
-    );
-    assert!(!cfg.pin_auto_recap_message, "pin should default to false");
-    assert_eq!(
-        cfg.last_pinned_message_id, None,
-        "no pinned message initially"
-    );
+    for_each_database(async |_, db| {
+        let cfg = recap_options::find_one_or_create(&db, 999).await.unwrap();
+        assert_eq!(cfg.chat_id, 999);
+        assert_eq!(cfg.auto_recap_send_mode, 0);
+        assert_eq!(cfg.auto_recap_rates_per_day, 4);
+        assert!(!cfg.pin_auto_recap_message);
+        let read = recap_options::find_one(&db, 999).await.unwrap().unwrap();
+        assert_eq!(read, cfg);
+        let again = recap_options::find_one_or_create(&db, 999).await.unwrap();
+        assert_eq!(again.id, cfg.id);
+        let missing = sent_messages::find_latest_pinned(&db, 999)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            missing.downcast_ref::<sqlx::Error>(),
+            Some(sqlx::Error::RowNotFound)
+        ));
+    })
+    .await;
 }
 
-// -- Tests for update_message_text (Task 9.2) --
+#[tokio::test]
+async fn duplicate_deliveries_keep_distinct_history_uuids() {
+    for_each_database(async |_, db| {
+        let message = NewTelegramChatHistory {
+            chat_id: -1001234567890,
+            message_id: 100,
+            user_id: 5_000_000_001,
+            full_name: "Alice".into(),
+            username: "alice".into(),
+            text: "original text".into(),
+            chatted_at: 1_700_000_000_000,
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            chat_history::save_one(&db, &message).await.unwrap();
+        }
+        let rows = chat_history::find_chatted_after(&db, message.chat_id, 0)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_ne!(rows[0].id, rows[1].id);
+        for row in rows {
+            let id = Uuid::parse_str(&row.id).expect("history UUID");
+            assert_eq!(id.get_version_num(), 4);
+            assert_eq!(row.chat_id, message.chat_id);
+            assert_eq!(row.message_id, message.message_id);
+            assert_eq!(row.user_id, message.user_id);
+            assert_eq!(row.full_name, message.full_name);
+            assert_eq!(row.username, message.username);
+            assert_eq!(row.text, message.text);
+            assert_eq!(row.chatted_at, message.chatted_at);
+        }
+    })
+    .await;
+}
 
 #[tokio::test]
 async fn update_message_text_updates_existing_message() {
-    let pool = setup_sqlite_pool().await;
+    for_each_database(async |_, db| {
+        let message = NewTelegramChatHistory {
+            chat_id: 10,
+            message_id: 100,
+            user_id: 1,
+            full_name: "Alice".into(),
+            username: "alice".into(),
+            text: "original text".into(),
+            chatted_at: 1_000_000,
+            ..Default::default()
+        };
+        chat_history::save_one(&db, &message).await.unwrap();
+        chat_history::update_one_text(&db, 10, 100, "edited text")
+            .await
+            .unwrap();
 
-    chat_history::insert_message(
-        &pool,
-        10,
-        100,
-        Some(1),
-        Some("Alice".into()),
-        Some("alice".into()),
-        MessageKind::Text,
-        Some("original text".into()),
-        None,
-        1000,
-    )
-    .await
-    .expect("insert should succeed");
-
-    chat_history::update_message_text(&pool, 10, 100, "edited text")
-        .await
-        .expect("update should succeed");
-
-    let msgs = chat_history::recent_messages(&pool, 10, 10)
-        .await
-        .expect("fetch should succeed");
-    assert_eq!(msgs.len(), 1);
-    assert_eq!(msgs[0].text, "edited text");
+        let msgs = chat_history::find_chatted_after(&db, 10, 0).await.unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].chat_id, 10);
+        assert_eq!(msgs[0].message_id, 100);
+        assert_eq!(msgs[0].text, "edited text");
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn update_message_text_noop_on_missing_message() {
-    let pool = setup_sqlite_pool().await;
-
-    // No message inserted; update should succeed but change nothing
-    chat_history::update_message_text(&pool, 10, 999, "some text")
-        .await
-        .expect("update on missing should not fail");
-}
-
-// -- Tests for migrate_chat_data (Task 9.3) --
-
-/// The application handle around a fixture pool.
-///
-/// `migrate_chat_data` reaches several parity repositories, which branch on the
-/// backend, so they need the handle rather than the bare pool.
-fn database(pool: &AnyPool) -> Database {
-    Database {
-        pool: pool.clone(),
-        backend: DbBackend::Sqlite,
-    }
+    for_each_database(async |_, db| {
+        chat_history::update_one_text(&db, 10, 999, "some text")
+            .await
+            .expect("update on missing should not fail");
+        let msgs = chat_history::find_chatted_after(&db, 10, 0).await.unwrap();
+        assert!(msgs.is_empty());
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn migrate_chat_data_moves_histories() {
-    let pool = setup_sqlite_pool().await;
-    let db = database(&pool);
+    for_each_database(async |_, db| {
+        let message = NewTelegramChatHistory {
+            chat_id: 50,
+            chat_type: "group".into(),
+            message_id: 1,
+            user_id: 1,
+            full_name: "Contributor".into(),
+            text: "hello".into(),
+            chatted_at: 2_000_000,
+            ..Default::default()
+        };
+        chat_history::save_one(&db, &message).await.unwrap();
+        let before = chat_history::find_chatted_after(&db, 50, 0).await.unwrap();
+        assert_eq!(before.len(), 1);
 
-    chat_history::insert_message(
-        &pool,
-        50,
-        1,
-        Some(1),
-        Some("Contributor".into()),
-        None,
-        MessageKind::Text,
-        Some("hello".into()),
-        None,
-        2000,
-    )
-    .await
-    .expect("insert msg");
+        migration::migrate_chat_data(&db, 50, 500).await;
 
-    migration::migrate_chat_data(&db, 50, 500).await;
-
-    let old_msgs = chat_history::recent_messages(&pool, 50, 10)
-        .await
-        .expect("fetch old");
-    assert!(
-        old_msgs.is_empty(),
-        "old chat should have no messages after migration"
-    );
-
-    let new_msgs = chat_history::recent_messages(&pool, 500, 10)
-        .await
-        .expect("fetch new");
-    assert_eq!(new_msgs.len(), 1);
-    assert_eq!(new_msgs[0].text, "hello");
+        let old_msgs = chat_history::find_chatted_after(&db, 50, 0).await.unwrap();
+        assert!(old_msgs.is_empty());
+        let new_msgs = chat_history::find_chatted_after(&db, 500, 0).await.unwrap();
+        assert_eq!(new_msgs.len(), 1);
+        assert_eq!(new_msgs[0].id, before[0].id);
+        assert_eq!(new_msgs[0].text, "hello");
+        assert_eq!(new_msgs[0].chat_type, "supergroup");
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn migrate_chat_data_leaves_the_rust_only_recap_config_alone() {
-    let pool = setup_sqlite_pool().await;
-    let db = database(&pool);
-
-    recap_config::upsert_recap_config(
-        &pool,
-        &RecapConfig {
-            auto_recap_enabled: true,
-            ..default_config(50)
-        },
-    )
-    .await
-    .expect("insert config");
-
-    migration::migrate_chat_data(&db, 50, 500).await;
-
-    // `recap_configs` has no Go counterpart, so the parity orchestrator must
-    // not move, copy, or delete it.
-    let old_cfg = recap_config::get_recap_config(&pool, 50)
+    for_each_database(async |_, db| {
+        // D3 removes this table from bootstrap. A test-only sentinel proves
+        // the upgrade still leaves unrelated pre-existing data untouched.
+        sqlx::query(
+            "CREATE TABLE recap_configs (chat_id BIGINT PRIMARY KEY, auto_recap_enabled BOOLEAN NOT NULL)",
+        )
+        .execute(&db.pool)
         .await
-        .expect("fetch old cfg")
-        .expect("the original row stays where it was");
-    assert!(old_cfg.auto_recap_enabled);
-
-    assert!(
-        recap_config::get_recap_config(&pool, 500)
+        .expect("bootstrap must not create recap_configs");
+        sqlx::query("INSERT INTO recap_configs (chat_id, auto_recap_enabled) VALUES (50, TRUE)")
+            .execute(&db.pool)
             .await
-            .expect("fetch new cfg")
-            .is_none(),
-        "no row is created under the supergroup identifier"
-    );
+            .unwrap();
+
+        migration::migrate_chat_data(&db, 50, 500).await;
+
+        let configs: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT chat_id, CAST(CASE WHEN auto_recap_enabled THEN 1 ELSE 0 END AS BIGINT)
+             FROM recap_configs",
+        )
+        .fetch_all(&db.pool)
+        .await
+        .unwrap();
+        assert_eq!(configs, [(50, 1)], "no changes or copies under chat 500");
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn migrate_chat_data_noop_on_empty() {
-    let pool = setup_sqlite_pool().await;
-
-    // No data for chat 999 — every step is a no-op and none reports a failure.
-    migration::migrate_chat_data(&database(&pool), 999, 9999).await;
+    for_each_database(async |_, db| {
+        migration::migrate_chat_data(&db, 999, 9999).await;
+        for chat_id in [999, 9999] {
+            assert!(
+                recap_options::find_one(&db, chat_id)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            let rows = chat_history::find_chatted_after(&db, chat_id, 0)
+                .await
+                .unwrap();
+            assert!(rows.is_empty());
+        }
+    })
+    .await;
 }

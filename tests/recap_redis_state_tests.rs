@@ -1,25 +1,31 @@
 //! Task 3 — Redis recap state and callback codec parity tests.
 //!
-//! Every literal in this file is pinned against Go v1.0.0 commit
+//! The language button comes from Go 91184ab. Earlier route samples use
 //! `02aee8ce260165592e2152eb5a024a602e4eced1` as recorded in
 //! `docs/parity/go-v1.0.0-rich-recap-ledger.md` rows `REDIS-002` through
 //! `REDIS-006` and `REDIS-008`. SHA-256 digests below were computed
 //! independently of the implementation under test.
 
+#[path = "recap_redis_state_tests/access.rs"]
+mod access;
 mod support;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use insights_bot_telegram_rs::redis::{
-    keys::{self, StartContextDomain},
-    recap_state::{
-        CallbackResolution, CallbackRouteRegistry, InMemoryRecapStateStore, ManualRecapRateResult,
-        RecapStateStore, TestClock,
+use insights_bot_telegram_rs::{
+    config::RedisConfig,
+    redis::{
+        keys::{self, StartContextDomain},
+        recap_state::{
+            CallbackResolution, CallbackRouteRegistry, InMemoryRecapStateStore,
+            ManualRecapRateResult, RecapStateStore, RedisRecapStateStore, TestClock,
+        },
     },
+    services::autorecap_queue::encode_auto_recap_member,
 };
 
 /// Route literal to first-sixteen lowercase SHA-256 hex, computed out of band.
-const ROUTE_HASHES: [(&str, &str); 9] = [
+const ROUTE_HASHES: [(&str, &str); 10] = [
     ("recap/select-hour", "ab65affa2e72fdef"),
     ("recap/configure/toggle", "580daac9b77b24e8"),
     ("recap/configure/assign_mode", "51e7962f471bd70c"),
@@ -31,6 +37,7 @@ const ROUTE_HASHES: [(&str, &str); 9] = [
         "b85a93fec884514b",
     ),
     ("recap/configure/pin", "6b1f8f12d4f5aadb"),
+    ("recap/configure/language", "e4be789c6e1c93a7"),
     ("smr/summarization/feedback/react", "636b18c9d6a0b580"),
 ];
 
@@ -48,18 +55,206 @@ fn store() -> (InMemoryRecapStateStore, Arc<TestClock>) {
     (InMemoryRecapStateStore::new(clock.clone()), clock)
 }
 
+#[tokio::test]
+async fn a_redis_server_error_never_quotes_the_payload_in_any_error_representation() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    const SENTINEL: &str = "private-server-error-sentinel";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let config = support::redis_fixture::loopback_test_config(port);
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let (read, mut write) = socket.into_split();
+        let mut lines = BufReader::new(read).lines();
+        // These commands have only single-line arguments. Accept the driver's
+        // setup commands, then return a diagnostic that quotes private data.
+        while let Some(array) = lines.next_line().await.unwrap() {
+            let count = array.strip_prefix('*').unwrap().parse::<usize>().unwrap();
+            let mut get = false;
+            for index in 0..count {
+                let length = lines.next_line().await.unwrap().unwrap();
+                assert!(length.starts_with('$'));
+                let arg = lines.next_line().await.unwrap().unwrap();
+                if index == 0 {
+                    get = arg.eq_ignore_ascii_case("GET");
+                }
+            }
+            if get {
+                let reply = format!("-ERR failed to read {SENTINEL}\r\n");
+                write.write_all(reply.as_bytes()).await.unwrap();
+                return;
+            }
+            write.write_all(b"+OK\r\n").await.unwrap();
+        }
+        panic!("the client never issued GET");
+    });
+    let store = RedisRecapStateStore::connect(&config).await.unwrap();
+    let error = store.raw_string("test-redaction").await.unwrap_err();
+    server.await.unwrap();
+    assert!(error.to_string().contains("GET"));
+    assert!(!format!("{error:#} {error:?} {error:#?}").contains(SENTINEL));
+    for cause in error.chain() {
+        assert!(!format!("{cause} {cause:?}").contains(SENTINEL));
+    }
+}
+
+#[tokio::test]
+async fn welcome_and_pending_unsubscribe_preserve_old_journal_encoding_and_expiry() {
+    use insights_bot_telegram_rs::redis::recap_state::{AccessJournal, PendingUnsubscribe};
+
+    let (store, clock) = store();
+    let key = keys::access_journal_key(SAMPLE_CHAT_ID);
+    let old = r#"{"membership":null,"withdrawals":[17],"carried":{}}"#;
+    store.set_raw_string(&key, old, 60);
+    let prior = store.access_journal(SAMPLE_CHAT_ID).await.unwrap();
+    assert!(!prior.welcomed);
+    assert!(prior.departure.is_none());
+    assert!(prior.unsubscribe_callbacks.is_empty());
+    assert!(prior.withdrawal_updates.is_empty());
+    let mut invalid = prior.clone();
+    invalid.departure = Some((0, 4));
+    assert!(
+        store
+            .replace_access_journal(SAMPLE_CHAT_ID, &prior, &invalid)
+            .await
+            .is_err()
+    );
+    for (actor, updates) in [(17, vec![]), (17, vec![0]), (18, vec![1])] {
+        let mut invalid = prior.clone();
+        invalid
+            .withdrawal_updates
+            .insert(actor, updates.into_iter().collect());
+        assert!(
+            store
+                .replace_access_journal(SAMPLE_CHAT_ID, &prior, &invalid)
+                .await
+                .is_err()
+        );
+    }
+    let mut pending = prior.clone();
+    pending.withdrawal_updates.insert(17, [2, 3].into());
+    store
+        .replace_access_journal(SAMPLE_CHAT_ID, &prior, &pending)
+        .await
+        .unwrap();
+    clock.advance_ms(keys::MEMBERSHIP_TTL_SECONDS * 1_000);
+    assert_eq!(store.access_journal(SAMPLE_CHAT_ID).await.unwrap(), pending);
+    let mut next = AccessJournal {
+        welcomed: true,
+        departure: Some((START_MS / 1_000, 0)),
+        ..Default::default()
+    };
+    let callback = PendingUnsubscribe {
+        chat_id: SAMPLE_CHAT_ID,
+        wire: keys::callback_wire_value(keys::ROUTE_UNSUBSCRIBE_RECAP, SAMPLE_PAYLOAD),
+        expires_at: START_MS / 1_000 + 2 * keys::MEMBERSHIP_TTL_SECONDS,
+        row_ids: None,
+    };
+    next.unsubscribe_callbacks.insert(1, callback.clone());
+    store
+        .replace_access_journal(SAMPLE_CHAT_ID, &pending, &next)
+        .await
+        .unwrap();
+    assert_eq!(store.access_journal(SAMPLE_CHAT_ID).await.unwrap(), next);
+    assert!(!store.raw_string(&key).unwrap().contains("row_ids"));
+    for (id, chat, wire, expiry) in [
+        (0, -1, callback.wire.as_str(), 10),
+        (1, 0, callback.wire.as_str(), 10),
+        (1, -1, callback.wire.as_str(), 0),
+        (1, -1, "missing-separator", 10),
+        (1, -1, "ab65affa2e72fdef;0472918c0c2e0f2a", 10),
+        (1, -1, "4016f9ed68bc7638;not-a-hash", 10),
+        (1, -1, "4016f9ed68bc7638;zzzzzzzzzzzzzzzz", 10),
+    ] {
+        let mut invalid = next.clone();
+        invalid.unsubscribe_callbacks.insert(
+            id,
+            PendingUnsubscribe {
+                chat_id: chat,
+                wire: wire.into(),
+                expires_at: expiry,
+                row_ids: None,
+            },
+        );
+        assert!(
+            store
+                .replace_access_journal(SAMPLE_CHAT_ID, &next, &invalid)
+                .await
+                .is_err()
+        );
+    }
+    let row = "abcdef01-2345-4678-9abc-def012345678";
+    for invalid_id in ["not-a-uuid".to_owned(), row.to_ascii_uppercase()] {
+        let mut invalid = next.clone();
+        let intent = invalid.unsubscribe_callbacks.get_mut(&1).unwrap();
+        intent.row_ids = Some([invalid_id].into());
+        assert!(
+            store
+                .replace_access_journal(SAMPLE_CHAT_ID, &next, &invalid)
+                .await
+                .is_err()
+        );
+    }
+    let mut verified = next.clone();
+    verified.unsubscribe_callbacks.insert(
+        2,
+        PendingUnsubscribe {
+            row_ids: Some(Default::default()),
+            ..callback.clone()
+        },
+    );
+    verified.unsubscribe_callbacks.insert(
+        3,
+        PendingUnsubscribe {
+            row_ids: Some([row.to_owned()].into()),
+            ..callback
+        },
+    );
+    store
+        .replace_access_journal(SAMPLE_CHAT_ID, &next, &verified)
+        .await
+        .unwrap();
+    // Decoding must distinguish missing evidence from a verified empty set.
+    assert_eq!(
+        store.access_journal(SAMPLE_CHAT_ID).await.unwrap(),
+        verified
+    );
+    clock.advance_ms(keys::MEMBERSHIP_TTL_SECONDS * 1_000);
+    assert_eq!(
+        store.access_journal(SAMPLE_CHAT_ID).await.unwrap(),
+        AccessJournal::default()
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Callback codec — REDIS-006 / CALLBACK-008
 // ---------------------------------------------------------------------------
 
 #[test]
-fn registered_callback_routes_are_the_nine_go_literals() {
+fn registered_callback_routes_are_the_ten_go_literals() {
     let expected: Vec<&str> = ROUTE_HASHES.iter().map(|(route, _)| *route).collect();
     assert_eq!(keys::REGISTERED_CALLBACK_ROUTES.to_vec(), expected);
     assert!(
         keys::REGISTERED_CALLBACK_ROUTES.contains(&"smr/summarization/feedback/react"),
         "the summarization compatibility route must stay registered"
     );
+}
+
+#[test]
+fn language_action_payloads_use_the_exact_go_wire_hashes() {
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("fixtures/go-91184ab/language-buttons.json")).unwrap();
+    for case in cases {
+        let route = "recap/configure/language";
+        let hash = keys::callback_action_hash(case["payload"].as_str().unwrap());
+        let wire = format!("{};{hash}", keys::callback_route_hash(route));
+        assert_eq!(wire, case["wire"]);
+        assert_eq!(
+            keys::resolve_callback_route(&keys::callback_route_hash(route)),
+            Some(route)
+        );
+    }
 }
 
 #[test]
@@ -541,7 +736,7 @@ async fn start_forwarded_sets_control_one_and_deletes_any_existing_batch() {
 }
 
 #[tokio::test]
-async fn start_forwarded_keeps_an_orphan_batch_when_no_session_was_open() {
+async fn start_forwarded_cannot_reopen_an_orphan_batch_when_no_session_was_open() {
     let (store, _clock) = store();
     store.start_forwarded(ACTOR).await.expect("start");
     store
@@ -551,14 +746,15 @@ async fn start_forwarded_keeps_an_orphan_batch_when_no_session_was_open() {
 
     // Only the control key is lost, so the next start sees no ongoing session.
     store.expire_key_now(&keys::forwarded_control_key(ACTOR));
-    store.start_forwarded(ACTOR).await.expect("restart");
-
-    assert!(store.forwarded_active(ACTOR).await.expect("active"));
     assert_eq!(
         store.raw_zset(&keys::forwarded_batch_key(ACTOR)),
         Some(vec![(100, r#"{"t":"orphan"}"#.to_owned())]),
-        "the batch is dropped only when a session was already open"
+        "the old private copy is still present before the restart"
     );
+    store.start_forwarded(ACTOR).await.expect("restart");
+    assert!(store.forwarded_active(ACTOR).await.expect("active"));
+    assert_eq!(store.raw_zset(&keys::forwarded_batch_key(ACTOR)), None);
+    assert!(store.forwarded_batch(ACTOR).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -759,16 +955,26 @@ async fn cancel_forwarded_retains_an_orphan_batch_when_the_control_is_gone() {
 
 #[tokio::test]
 async fn a_control_key_holding_any_other_value_is_not_an_active_session() {
-    let (store, _clock) = store();
-    store.set_raw_string(
-        &keys::forwarded_control_key(ACTOR),
-        "0",
-        keys::FORWARDED_SESSION_TTL_SECONDS,
-    );
+    let (store, clock) = store();
+    store.start_forwarded(ACTOR).await.expect("start");
     store
         .append_forwarded(ACTOR, 100, r#"{"t":"orphan"}"#)
         .await
         .expect("append");
+    store.set_raw_string(&keys::forwarded_control_key(ACTOR), "0", 60);
+    clock.advance_ms(10);
+    store
+        .append_forwarded(ACTOR, 200, "inactive")
+        .await
+        .unwrap();
+    assert_eq!(
+        store.ttl_ms(&keys::forwarded_control_key(ACTOR)),
+        Some(59_990)
+    );
+    assert_eq!(
+        store.ttl_ms(&keys::forwarded_batch_key(ACTOR)),
+        Some(7_199_990)
+    );
 
     assert!(
         !store.forwarded_active(ACTOR).await.expect("active"),
@@ -1029,7 +1235,7 @@ async fn delete_later_expires_exactly_at_the_86400_second_boundary() {
 }
 
 // ---------------------------------------------------------------------------
-// Real Redis backend — skipped when no loopback server answers.
+// Real Redis backend — optional only when no test port is configured.
 // ---------------------------------------------------------------------------
 
 /// Startup now aborts on a Redis failure, so the propagated error is the only
@@ -1068,7 +1274,6 @@ async fn a_failed_connection_reports_nothing_about_the_endpoint_or_credentials()
 #[tokio::test]
 async fn redis_backend_matches_the_in_memory_double() {
     let Some(store) = support::redis_fixture::connect().await else {
-        eprintln!("skipping: no loopback Redis on 127.0.0.1:6379");
         return;
     };
 
@@ -1191,26 +1396,25 @@ async fn redis_backend_matches_the_in_memory_double() {
         .expect("cleanup");
 }
 
-/// An "orphaned" batch — the ZSET was written by `append_forwarded` but the
-/// control key was never set (or already expired independently) — must not
-/// be treated as cancellable. `src/redis/recap_state.rs:1014-1024` gates
-/// `cancel_forwarded` on `forwarded_active`, so a missing control key must
-/// report `false` and leave the batch key untouched.
+/// If a batch outlives its control, cancellation must report `false` and
+/// leave the orphaned batch untouched.
 #[tokio::test]
 async fn cancel_forwarded_leaves_an_orphaned_batch_untouched() {
     let Some(store) = support::redis_fixture::connect().await else {
-        eprintln!("skipping: no loopback Redis on 127.0.0.1:6379");
         return;
     };
 
     let actor = support::redis_fixture::unique_actor_id();
 
-    // Append directly, without `start_forwarded`, so the batch key exists
-    // while the control key never gets written.
+    store.start_forwarded(actor).await.expect("start");
     store
         .append_forwarded(actor, 500, r#"{"t":"orphan"}"#)
         .await
         .expect("append orphan member");
+    store
+        .delete_keys(&[keys::forwarded_control_key(actor)])
+        .await
+        .expect("lose control");
     assert!(
         !store.forwarded_active(actor).await.expect("active check"),
         "the control key must stay absent"
@@ -1241,7 +1445,6 @@ async fn cancel_forwarded_leaves_an_orphaned_batch_untouched() {
 #[tokio::test]
 async fn check_manual_recap_rate_matches_the_in_memory_double_against_real_redis() {
     let Some(store) = support::redis_fixture::connect().await else {
-        eprintln!("skipping: no loopback Redis on 127.0.0.1:6379");
         return;
     };
 
@@ -1288,4 +1491,98 @@ async fn check_manual_recap_rate_matches_the_in_memory_double_against_real_redis
     assert!((0..=60).contains(&third.ttl_seconds));
 
     store.delete_keys(&[rate_key]).await.expect("cleanup");
+}
+
+#[tokio::test]
+async fn redis_auto_recap_retry_inserts_a_missing_member_and_preserves_a_rescore() {
+    use insights_bot_telegram_rs::services::autorecap_queue::encode_auto_recap_member;
+    use support::{redis_fixture, services};
+
+    let Some(store) = redis_fixture::connect().await else {
+        return;
+    };
+    let port = services::test_port("IB_TEST_REDIS_PORT").expect("configured loopback Redis");
+    let cfg = redis_fixture::loopback_test_config(port);
+    let client = redis::Client::open(format!(
+        "redis://{}:{}/{}",
+        cfg.host, cfg.port, cfg.database
+    ))
+    .unwrap();
+    let mut raw = redis::aio::ConnectionManager::new(client).await.unwrap();
+    let member = encode_auto_recap_member(-redis_fixture::unique_actor_id());
+    let score = || {
+        let mut cmd = redis::cmd("ZSCORE");
+        cmd.arg(keys::AUTO_RECAP_QUEUE_KEY).arg(&member);
+        cmd
+    };
+    // The queue is shared. Read and remove only this test's member.
+    store.auto_recap_zadd_nx(&member, 11_000).await.unwrap();
+    let inserted: i64 = score().query_async(&mut raw).await.unwrap();
+    store.auto_recap_zadd(&member, 43_000).await.unwrap();
+    store.auto_recap_zadd_nx(&member, 17_000).await.unwrap();
+    let preserved: i64 = score().query_async(&mut raw).await.unwrap();
+    store.auto_recap_zrem(&member).await.unwrap();
+    assert_eq!(inserted, 11_000);
+    assert_eq!(preserved, 43_000);
+}
+
+/// A database of its own keeps the shared queue key out of other tests.
+async fn proxied_store() -> Option<(support::redis_proxy::RedisProxy, RedisConfig)> {
+    let proxy = support::redis_proxy::RedisProxy::start().await?;
+    let config = RedisConfig {
+        database: 13,
+        ..support::redis_fixture::loopback_test_config(proxy.port)
+    };
+    Some((proxy, config))
+}
+
+/// Go's client allows five seconds to connect and ten for a reply. The Rust
+/// driver defaults to one second and half a second.
+#[tokio::test]
+async fn slow_replies_that_go_accepts_do_not_lose_a_due_slot() {
+    let Some((proxy, config)) = proxied_store().await else {
+        return;
+    };
+    proxy.delay_replies(Duration::from_millis(1_200));
+    let store = RedisRecapStateStore::connect(&config)
+        .await
+        .expect("a slow handshake is still a working server");
+
+    let member = encode_auto_recap_member(-support::redis_fixture::unique_actor_id());
+    store.auto_recap_zadd(&member, 1).await.unwrap();
+    let popped = store.auto_recap_zpop_due(2).await;
+    proxy.delay_replies(Duration::ZERO);
+    store.auto_recap_zrem(&member).await.unwrap();
+
+    assert_eq!(popped.unwrap(), Some(member));
+}
+
+/// Go's client repeats read-only commands after a network error. A command
+/// that changes data may already have run, so it is never repeated.
+#[tokio::test]
+async fn only_reads_are_repeated_after_a_dropped_connection() {
+    let Some((proxy, config)) = proxied_store().await else {
+        return;
+    };
+    let store = RedisRecapStateStore::connect(&config).await.unwrap();
+    let chat = -support::redis_fixture::unique_actor_id();
+    let payload = support::redis_fixture::unique_payload_json();
+    let action = keys::callback_action_hash(&payload);
+    store
+        .put_callback(keys::ROUTE_UNSUBSCRIBE_RECAP, &payload)
+        .await
+        .unwrap();
+
+    proxy.drop_connections();
+    assert_eq!(
+        store
+            .get_callback(keys::ROUTE_UNSUBSCRIBE_RECAP, &action)
+            .await
+            .unwrap(),
+        Some(payload)
+    );
+    proxy.drop_connections();
+    assert_eq!(store.edit_stamps(chat, &[7]).await.unwrap(), [None]);
+    proxy.drop_connections();
+    assert!(store.auto_recap_zpop_due(0).await.is_err());
 }

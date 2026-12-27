@@ -1,4 +1,4 @@
-//! Private recap and subscription parity tests against Go v1.0.0 `02aee8ce`.
+//! Private recap and subscription parity tests against Go v1.2.0 `91184ab`.
 
 mod support;
 
@@ -9,16 +9,16 @@ use insights_bot_telegram_rs::{
         context::{AppContext, RecapRuntimeDependencies},
         handlers::{
             recap::RecapHandlers,
-            recap_manual::AUTO_RECAP_SEND_MODE_ONLY_PRIVATE_SUBSCRIPTIONS,
+            recap_manual::{AUTO_RECAP_SEND_MODE_ONLY_PRIVATE_SUBSCRIPTIONS, build_vote_keyboard},
             recap_subscription::{
-                build_subscriber_vote_keyboard, encode_start_context, handle_chat_member_left,
+                build_subscriber_keyboard, encode_start_context, handle_chat_member_left,
                 handle_start_continuation, handle_subscribe_recap_command,
                 handle_unsubscribe_recap_command, is_group_anonymous_bot,
             },
             system::SystemHandlers,
         },
     },
-    config::AppConfig,
+    config::{AppConfig, Locale},
     db::{
         Database, feature_flags,
         models::{AutoRecapSendMode, ReactionCounts},
@@ -27,7 +27,10 @@ use insights_bot_telegram_rs::{
     i18n::I18n,
     redis::{
         keys,
-        recap_state::{InMemoryRecapStateStore, RecapStateStore, TestClock},
+        recap_state::{
+            AccessJournal, InMemoryRecapStateStore, MembershipStamp, MembershipStatus,
+            RecapStateStore, TestClock,
+        },
     },
     services::{openai::OpenAiClient, rate_limit::GoRateLimiter},
 };
@@ -373,6 +376,15 @@ async fn private_mode_database() -> Database {
     feature_flags::enable_recap(&database, CHAT_ID, "supergroup", "Parity <Lab> & Friends")
         .await
         .expect("enable recap");
+    feature_flags::set_language(
+        &database,
+        CHAT_ID,
+        "supergroup",
+        "Parity <Lab> & Friends",
+        "zh-CN",
+    )
+    .await
+    .expect("Simplified Chinese source group");
     recap_options::set_send_mode(
         &database,
         CHAT_ID,
@@ -570,8 +582,93 @@ async fn administrator_group_addressed_start_dispatches_the_private_context() {
     assert_eq!(selector["reply_parameters"]["message_id"], 93);
     assert_eq!(
         selector["text"],
-        "您正在请求为群组 <b>Addressed &amp;lt;Source&amp;gt;</b> 创建聊天回顾。\n请问您要为过去几个小时内的聊天创建回顾呢？"
+        "You are creating a chat recap for <b>Addressed &amp;lt;Source&amp;gt;</b>.\nHow many hours of chat should the recap cover?"
     );
+}
+
+#[tokio::test]
+async fn addressed_group_start_rejects_another_groups_selector_and_subscription() {
+    let server = MockServer::start().await;
+    let db = private_mode_database().await;
+    let other = CHAT_ID - 1;
+    for domain in [
+        keys::StartContextDomain::PrivateSubscription,
+        keys::StartContextDomain::SubscribeRecap,
+    ] {
+        let state = Arc::new(InMemoryRecapStateStore::new(Arc::new(TestClock::new(
+            START_MS,
+        ))));
+        let token = domain.token(other);
+        state
+            .put_start_context(
+                domain,
+                &token,
+                &encode_start_context(other, "Other").unwrap(),
+            )
+            .await
+            .unwrap();
+        let context = command_context(&server, db.clone(), state).await;
+        assert!(
+            handle_start_continuation(
+                &context.config.telegram.bot(),
+                &group_start_message(&format!("/start@TestBot {token}")),
+                &token,
+                &context,
+            )
+            .await
+            .unwrap(),
+            "a rejected link must not fall through to help"
+        );
+        assert!(server.received_requests().await.unwrap().is_empty());
+        for chat in [CHAT_ID, other] {
+            assert!(subscribers::list(&db, chat).await.unwrap().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn subscribe_command_checks_access_before_sending_a_dm_or_granting_access() {
+    let server = MockServer::start().await;
+    let db = private_mode_database().await;
+    for case in ["banned", "pending", "unreadable"] {
+        let state = Arc::new(InMemoryRecapStateStore::new(Arc::new(TestClock::new(
+            START_MS,
+        ))));
+        let mut journal = AccessJournal::default();
+        match case {
+            "banned" => {
+                journal.membership = Some(MembershipStamp {
+                    date: START_MS / 1000,
+                    update_id: 7,
+                    status: MembershipStatus::Banned,
+                });
+            }
+            "pending" => {
+                journal.withdrawals.insert(42);
+            }
+            _ => state.set_raw_string(&keys::access_journal_key(CHAT_ID), "invalid", 60),
+        }
+        if case != "unreadable" {
+            state
+                .replace_access_journal(CHAT_ID, &AccessJournal::default(), &journal)
+                .await
+                .unwrap();
+        }
+        let context = command_context(&server, db.clone(), state).await;
+        handle_subscribe_recap_command(
+            context.config.telegram.bot(),
+            group_command("/subscribe_recap"),
+            bot_me(),
+            context,
+        )
+        .await
+        .unwrap();
+        assert!(
+            server.received_requests().await.unwrap().is_empty(),
+            "{case}"
+        );
+        assert!(subscribers::list(&db, CHAT_ID).await.unwrap().is_empty());
+    }
 }
 
 #[tokio::test]
@@ -624,29 +721,56 @@ async fn missing_start_context_falls_back_to_the_localized_help_reply() {
     );
     let reply = request_body(&requests[2]);
     let reply_text = reply["text"].as_str().expect("reply text is a string");
-    // `start_message` carries no `from.language_code`, so this exercises the
-    // same config-locale fallback as `help_command_with_missing_language_code`
-    // below, proving Go's `/start` fallthrough (`start_command.go:44-53`)
-    // renders the identical composed `/help` body.
+    // An unresolved /start token falls through to the localized help body.
     assert!(
         reply_text.starts_with("Greetings! 👋 Welcome to using Insights Bot!"),
-        "a missing language_code falls back to the config locale (English), \
-         matching Go's i18n default"
+        "a missing language_code falls back to English"
     );
     assert!(
         reply_text.contains("<b>Basic Commands</b>"),
         "the basic group's own name and help text follow the resolved locale"
     );
-    assert!(
-        reply_text.contains("/recap@TestBot - 总结过去的聊天记录并生成回顾快报"),
-        "the recap group's name and help text are Go string literals \
-         (recap.go:41-86), always Simplified Chinese regardless of locale"
-    );
+    assert!(reply_text.contains("/recap@TestBot - Summarize recent chat history into a recap"));
+    assert_visible_help_commands(reply_text);
     assert_eq!(reply["parse_mode"], "HTML");
     assert_eq!(reply["reply_parameters"]["message_id"], 91);
 }
 
-/// Go `pkg/bots/tgbot/context.go:141-156`: the locale is resolved from the
+fn assert_visible_help_commands(text: &str) {
+    let commands: Vec<_> = text
+        .lines()
+        .filter_map(|line| {
+            let (command, _) = line.strip_prefix('/')?.split_once("@TestBot - ")?;
+            Some(command)
+        })
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            "help",
+            "cancel",
+            "start",
+            "recap",
+            "configure_recap",
+            "recap_forwarded_start",
+            "recap_forwarded"
+        ]
+    );
+    for hidden in [
+        "/language@",
+        "/subscribe_recap@",
+        "/unsubscribe_recap@",
+        "/smr",
+    ] {
+        assert!(
+            !text.contains(hidden),
+            "hidden command leaked into help: {hidden}"
+        );
+    }
+    assert!(!text.contains("{{"));
+}
+
+/// Go `pkg/bots/tgbot/context.go`: the locale is resolved from the
 /// *sender's* Telegram `language_code`, evaluated per message, not pinned
 /// at startup. `zh-hans` (Telegram's own lowercase tag) must resolve to the
 /// Simplified Chinese basic group.
@@ -694,21 +818,16 @@ async fn help_command_with_zh_hans_language_code_renders_the_localized_basic_gro
     );
     assert!(reply_text.contains("<b>基础命令</b>"));
     assert!(reply_text.contains("/help@TestBot - 获取帮助"));
-    assert!(
-        reply_text.contains("/recap@TestBot - 总结过去的聊天记录并生成回顾快报"),
-        "the recap group is always Simplified Chinese regardless of locale \
-         (recap.go:41-86), so it renders the same text here as elsewhere"
-    );
+    assert!(reply_text.contains("<b>聊天回顾</b>"));
+    assert!(reply_text.contains("/recap@TestBot - 总结过去的聊天记录并生成回顾快报"));
+    assert_visible_help_commands(reply_text);
     assert_eq!(reply["parse_mode"], "HTML");
     assert_eq!(reply["reply_parameters"]["message_id"], 91);
 }
 
-/// An explicit `en` `language_code` renders the basic group in English, but
-/// the recap group's Go-quirk Simplified Chinese text is unaffected --
-/// locking in that the recap group's help text is a fixed literal, not an
-/// i18n lookup (`recap.go:41-86`).
+/// Both command groups use the sender's language in private chat.
 #[tokio::test]
-async fn help_command_with_english_language_code_keeps_the_recap_group_in_chinese() {
+async fn help_command_with_english_language_code_localizes_both_groups() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/telegram/bottest-token/GetChatMember"))
@@ -747,22 +866,14 @@ async fn help_command_with_english_language_code_keeps_the_recap_group_in_chines
     assert!(reply_text.starts_with("Greetings! 👋 Welcome to using Insights Bot!"));
     assert!(reply_text.contains("<b>Basic Commands</b>"));
     assert!(reply_text.contains("/help@TestBot - Obtain assistance"));
-    assert!(
-        reply_text.contains("/recap@TestBot - 总结过去的聊天记录并生成回顾快报"),
-        "Go quirk: the recap group's name and help text are Simplified \
-         Chinese literals even when the rest of /help renders in English"
-    );
+    assert!(reply_text.contains("<b>Chat Recap</b>"));
+    assert!(reply_text.contains("/recap@TestBot - Summarize recent chat history into a recap"));
+    assert_visible_help_commands(reply_text);
     assert_eq!(reply["parse_mode"], "HTML");
     assert_eq!(reply["reply_parameters"]["message_id"], 91);
 }
 
-/// `zh-tw` is not one of Go's own locale tags, but this port ships a
-/// zh-Hant bundle Go lacks, so `Locale::from_language_code` routes it there
-/// -- a documented divergence. The zh-Hant bundle's basic-group keys carry
-/// the Simplified text Go's matcher would actually serve a zh-TW sender
-/// (every zh-* tag resolves to zh-CN there). `AppConfig::locale` stays the
-/// default English here so the Chinese reply can only be explained by the
-/// sender's `language_code` overriding the configured fallback.
+/// A configured Simplified Chinese locale cannot override this sender's zh-TW.
 #[tokio::test]
 async fn help_command_with_zh_tw_language_code_overrides_the_configured_zh_hans_locale() {
     let server = MockServer::start().await;
@@ -786,7 +897,8 @@ async fn help_command_with_zh_tw_language_code_overrides_the_configured_zh_hans_
     let state = Arc::new(InMemoryRecapStateStore::new(Arc::new(TestClock::new(
         START_MS,
     ))));
-    let context = command_context_with_insights_lang(&server, database, state, None).await;
+    let context =
+        command_context_with_insights_lang(&server, database, state, Some("zh-Hans")).await;
 
     SystemHandlers::handle_help(
         context.config.telegram.bot(),
@@ -803,15 +915,12 @@ async fn help_command_with_zh_tw_language_code_overrides_the_configured_zh_hans_
     let requests = server.received_requests().await.expect("Telegram requests");
     let reply = request_body(&requests[1]);
     let reply_text = reply["text"].as_str().expect("reply text is a string");
-    assert!(
-        reply_text.starts_with("你好！👋 欢迎使用 Insights Bot！"),
-        "zh-TW resolves to the zh-Hant locale, whose basic-group keys carry \
-         the Simplified text Go's matcher serves every zh-* sender -- \
-         overriding the configured English default rather than \
-         coincidentally matching it"
-    );
-    assert!(reply_text.contains("<b>基础命令</b>"));
-    assert!(reply_text.contains("/recap@TestBot - 总结过去的聊天记录并生成回顾快报"));
+    assert!(reply_text.starts_with("你好！👋 歡迎使用 Insights Bot！"));
+    assert!(reply_text.contains("<b>基本指令</b>"));
+    assert!(reply_text.contains("/help@TestBot - 取得說明"));
+    assert!(reply_text.contains("<b>聊天回顧</b>"));
+    assert!(reply_text.contains("/recap@TestBot - 摘要近期的聊天紀錄並產生聊天回顧"));
+    assert_visible_help_commands(reply_text);
     assert_eq!(reply["parse_mode"], "HTML");
     assert_eq!(reply["reply_parameters"]["message_id"], 91);
 }
@@ -852,19 +961,68 @@ async fn administrator_group_bare_help_is_silent_before_reply() {
     );
 }
 
+// Old subscriber copies have a vote row above the unsubscribe button.
+async fn legacy_subscriber_keyboard(
+    state: &dyn RecapStateStore,
+    title: &str,
+) -> teloxide::types::InlineKeyboardMarkup {
+    let mut markup = build_vote_keyboard(state, CHAT_ID, LOG_ID, ReactionCounts::default())
+        .await
+        .unwrap();
+    let i18n = I18n::load_from_dir("locales").unwrap();
+    let unsubscribe = build_subscriber_keyboard(state, CHAT_ID, title, 42, &i18n, Locale::ZhHans)
+        .await
+        .unwrap();
+    markup.inline_keyboard.extend(unsubscribe.inline_keyboard);
+    markup
+}
+
 #[tokio::test]
-async fn subscriber_keyboard_uses_go_unsubscribe_payload_and_second_row() {
+async fn subscriber_keyboard_has_only_one_localized_unsubscribe_button_and_no_vote_payloads() {
+    let i18n = I18n::load_from_dir("locales").unwrap();
+    for (locale, expected) in [
+        (Locale::En, "Unsubscribe"),
+        (Locale::ZhHant, "取消訂閱"),
+        (Locale::ZhHans, "取消订阅"),
+    ] {
+        let state = InMemoryRecapStateStore::new(Arc::new(TestClock::new(START_MS)));
+        let markup = build_subscriber_keyboard(&state, CHAT_ID, "A <B> & C", 42, &i18n, locale)
+            .await
+            .unwrap();
+        assert_eq!(markup.inline_keyboard.len(), 1);
+        assert_eq!(markup.inline_keyboard[0].len(), 1);
+        assert_eq!(markup.inline_keyboard[0][0].text, expected);
+        let serialized = serde_json::to_value(markup).unwrap();
+        let wire = serialized["inline_keyboard"][0][0]["callback_data"]
+            .as_str()
+            .unwrap();
+        let (route_hash, action_hash) = keys::decode_callback_wire(wire).unwrap();
+        assert_eq!(
+            route_hash,
+            keys::callback_route_hash(keys::ROUTE_UNSUBSCRIBE_RECAP)
+        );
+        assert_eq!(
+            state.keys(),
+            [keys::callback_payload_key(
+                keys::ROUTE_UNSUBSCRIBE_RECAP,
+                action_hash
+            )]
+        );
+        assert_eq!(
+            state
+                .get_callback(keys::ROUTE_UNSUBSCRIBE_RECAP, action_hash)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some(r#"{"chatId":-1001234567890,"chatTitle":"A \u003cB\u003e \u0026 C","fromId":42}"#)
+        );
+    }
+}
+
+#[tokio::test]
+async fn legacy_subscriber_keyboard_uses_go_unsubscribe_payload_and_second_row() {
     let state = InMemoryRecapStateStore::new(Arc::new(TestClock::new(START_MS)));
-    let markup = build_subscriber_vote_keyboard(
-        &state,
-        CHAT_ID,
-        "A <B> & C",
-        42,
-        LOG_ID,
-        ReactionCounts::default(),
-    )
-    .await
-    .expect("subscriber keyboard");
+    let markup = legacy_subscriber_keyboard(&state, "A <B> & C").await;
 
     assert_eq!(markup.inline_keyboard.len(), 2);
     assert_eq!(markup.inline_keyboard[0].len(), 3);
@@ -923,6 +1081,15 @@ async fn private_mode_dms_selector_before_deleting_command_and_draining_messages
         .await;
 
     let database = private_mode_database().await;
+    feature_flags::set_language(
+        &database,
+        CHAT_ID,
+        "supergroup",
+        "Parity <Lab> & Friends",
+        "zh-TW",
+    )
+    .await
+    .unwrap();
     let state = Arc::new(InMemoryRecapStateStore::new(Arc::new(TestClock::new(
         START_MS,
     ))));
@@ -967,7 +1134,7 @@ async fn private_mode_dms_selector_before_deleting_command_and_draining_messages
     assert!(body.get("reply_to_message_id").is_none());
     assert_eq!(
         body["text"],
-        "您正在请求为群组 <b>Parity &amp;lt;Lab&amp;gt; &amp; Friends</b> 创建聊天回顾。\n请问您要为过去几个小时内的聊天创建回顾呢？"
+        "你正在為群組 <b>Parity &amp;lt;Lab&amp;gt; &amp; Friends</b> 建立聊天回顧。\n要為過去幾個小時內的聊天建立回顧呢？"
     );
     let markup: Value = serde_json::from_str(
         body["reply_markup"]
@@ -976,6 +1143,8 @@ async fn private_mode_dms_selector_before_deleting_command_and_draining_messages
     )
     .expect("selector JSON");
     assert_eq!(markup["inline_keyboard"].as_array().map(Vec::len), Some(2));
+    assert_eq!(markup["inline_keyboard"][0][0]["text"], "1 小時");
+    assert_eq!(markup["inline_keyboard"][1][2]["text"], "24 小時");
     let wire = markup["inline_keyboard"][0][0]["callback_data"]
         .as_str()
         .expect("selector callback");
@@ -1131,7 +1300,7 @@ async fn subscribe_command_dms_before_insert_then_deletes_and_drains() {
     assert_eq!(dm["parse_mode"], "HTML");
     assert_eq!(
         dm["text"],
-        "您已成功订阅群组 <b>Parity &amp;lt;Lab&amp;gt; &amp; Friends</b> 的定时聊天回顾！"
+        "You have subscribed to the scheduled chat recaps of <b>Parity &amp;lt;Lab&amp;gt; &amp; Friends</b>!"
     );
 }
 
@@ -1167,6 +1336,15 @@ async fn subscribe_403_stores_its_namespace_before_group_guidance() {
     feature_flags::enable_recap(&database, CHAT_ID, "supergroup", "Parity <Lab> & Friends")
         .await
         .expect("enable recap");
+    feature_flags::set_language(
+        &database,
+        CHAT_ID,
+        "supergroup",
+        "Parity <Lab> & Friends",
+        "zh-CN",
+    )
+    .await
+    .unwrap();
     let state = Arc::new(InMemoryRecapStateStore::new(Arc::new(TestClock::new(
         START_MS,
     ))));
@@ -1204,14 +1382,31 @@ async fn subscribe_403_stores_its_namespace_before_group_guidance() {
     assert_eq!(
         guidance["text"],
         format!(
-            "抱歉，在为您订阅本群组定时聊天回顾时出现了问题，这似乎是因为您已将本 Bot（@TestBot）<b>停用</b>或是添加到了<b>黑名单</b>中导致的。\n\n订阅群组的聊天回顾需要 Bot 需要有权限通过私聊的方式向您定期发送聊天回顾，届时，您需要根据下面的提示进行操作：\n1. 将 Bot 从<b>黑名单中移除</b>；\n2. <b>点击链接</b> https://t.me/TestBot?start={token} 继续订阅本群组的定时聊天回顾操作，或是在群组内重新发送 /subscribe_recap 命令来订阅本群组的定时聊天回顾。"
+            "抱歉，在为您订阅本群组定时聊天回顾时出现了问题，这似乎是因为您已将本 Bot（@TestBot）<b>停用</b>或是添加到了<b>黑名单</b>中导致的。\n\n订阅群组的聊天回顾需要 Bot 有权限通过私聊的方式向您定期发送聊天回顾，届时，您需要根据下面的提示进行操作：\n1. 将 Bot 从<b>黑名单中移除</b>；\n2. <b>点击链接</b> https://t.me/TestBot?start={token} 继续订阅本群组的定时聊天回顾操作，或是在群组内重新发送 /subscribe_recap 命令来订阅本群组的定时聊天回顾。"
         )
     );
+}
+
+async fn mount_start_actor_membership(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/telegram/bottest-token/GetChatMember"))
+        .and(wiremock::matchers::body_partial_json(serde_json::json!({
+            "chat_id": CHAT_ID, "user_id": 42
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true, "result": {
+                "status":"member","user":{"id":42,"is_bot":false,"first_name":"Ada"}
+            }
+        })))
+        .expect(1)
+        .mount(server)
+        .await;
 }
 
 #[tokio::test]
 async fn private_start_context_wins_collision_is_reusable_and_skips_feature_checks() {
     let server = MockServer::start().await;
+    mount_start_actor_membership(&server).await;
     Mock::given(method("POST"))
         .and(path("/telegram/bottest-token/SendMessage"))
         .respond_with(
@@ -1290,18 +1485,23 @@ async fn private_start_context_wins_collision_is_reusable_and_skips_feature_chec
     );
     assert!(state.raw_list(&keys::delete_later_key(42)).is_none());
     let requests = server.received_requests().await.expect("Telegram requests");
-    let start_reply = request_body(&requests[1]);
+    assert_eq!(requests.len(), 3);
+    assert!(requests[0].url.path().ends_with("/GetChatMember"));
+    assert!(requests[1].url.path().ends_with("/DeleteMessage"));
+    assert!(requests[2].url.path().ends_with("/SendMessage"));
+    let start_reply = request_body(&requests[2]);
     assert_eq!(start_reply["parse_mode"], "HTML");
     assert_eq!(start_reply["reply_parameters"]["message_id"], 91);
     assert_eq!(
         start_reply["text"],
-        "您正在请求为群组 <b>Private Source</b> 创建聊天回顾。\n请问您要为过去几个小时内的聊天创建回顾呢？"
+        "You are creating a chat recap for <b>Private Source</b>.\nHow many hours of chat should the recap cover?"
     );
 }
 
 #[tokio::test]
 async fn subscription_start_inserts_before_non_reply_confirmation_and_keeps_context() {
     let server = MockServer::start().await;
+    mount_start_actor_membership(&server).await;
     Mock::given(method("POST"))
         .and(path("/telegram/bottest-token/SendMessage"))
         .respond_with(
@@ -1318,6 +1518,15 @@ async fn subscription_start_inserts_before_non_reply_confirmation_and_keeps_cont
 
     let fixture = SchemaFixture::new();
     let database = fixture.bootstrap_database().await;
+    feature_flags::set_language(
+        &database,
+        CHAT_ID,
+        "supergroup",
+        "Subscription <Source>",
+        "zh-TW",
+    )
+    .await
+    .unwrap();
     let state = Arc::new(InMemoryRecapStateStore::new(Arc::new(TestClock::new(
         START_MS,
     ))));
@@ -1356,12 +1565,15 @@ async fn subscription_start_inserts_before_non_reply_confirmation_and_keeps_cont
         Some(payload.as_str())
     );
     let requests = server.received_requests().await.expect("Telegram requests");
-    let confirmation = request_body(&requests[0]);
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].url.path().ends_with("/GetChatMember"));
+    assert!(requests[1].url.path().ends_with("/SendMessage"));
+    let confirmation = request_body(&requests[1]);
     assert!(confirmation.get("reply_parameters").is_none());
     assert_eq!(confirmation["parse_mode"], "HTML");
     assert_eq!(
         confirmation["text"],
-        "您已成功订阅群组 <b>Subscription &amp;lt;Source&amp;gt;</b> 的定时聊天回顾！"
+        "你已成功訂閱群組 <b>Subscription &amp;lt;Source&amp;gt;</b> 的定時聊天回顧！"
     );
 }
 
@@ -1430,13 +1642,131 @@ async fn unsubscribe_command_deletes_row_and_command_before_private_confirmation
     assert_eq!(dm["parse_mode"], "HTML");
     assert_eq!(
         dm["text"],
-        "您已成功取消订阅群组 <b>Parity &amp;lt;Lab&amp;gt; &amp; Friends</b> 的定时聊天回顾！"
+        "You have unsubscribed from the scheduled chat recaps of <b>Parity &amp;lt;Lab&amp;gt; &amp; Friends</b>."
     );
+}
+
+#[tokio::test]
+async fn single_button_unsubscribe_clears_the_keyboard_or_only_alerts_on_database_failure() {
+    for fail_delete in [false, true] {
+        let server = MockServer::start().await;
+        for (action, response) in [
+            (
+                "AnswerCallbackQuery",
+                serde_json::json!({"ok": true, "result": true}),
+            ),
+            (
+                "EditMessageReplyMarkup",
+                telegram_message_result(401, 42, "private", "Rich recap"),
+            ),
+            (
+                "SendMessage",
+                telegram_message_result(402, 42, "private", "unsubscribed"),
+            ),
+        ] {
+            Mock::given(path(format!("/telegram/bottest-token/{action}")))
+                .respond_with(ResponseTemplate::new(200).set_body_json(response))
+                .mount(&server)
+                .await;
+        }
+        let fixture = SchemaFixture::new();
+        let db = fixture.bootstrap_database().await;
+        feature_flags::set_language(&db, CHAT_ID, "supergroup", "測試群", "zh-TW")
+            .await
+            .unwrap();
+        subscribers::subscribe(&db, CHAT_ID, 42).await.unwrap();
+        if fail_delete {
+            block_subscriber_deletes(&db).await;
+        }
+        let state = Arc::new(InMemoryRecapStateStore::new(Arc::new(TestClock::new(
+            START_MS,
+        ))));
+        let ctx = command_context(&server, db.clone(), state.clone()).await;
+        let markup = build_subscriber_keyboard(
+            state.as_ref(),
+            CHAT_ID,
+            "測試群",
+            42,
+            &ctx.i18n,
+            Locale::ZhHant,
+        )
+        .await
+        .unwrap();
+        let markup = serde_json::to_value(markup).unwrap();
+        let wire = markup["inline_keyboard"][0][0]["callback_data"]
+            .as_str()
+            .unwrap();
+        RecapHandlers::handle_callback_query(
+            ctx.config.telegram.bot(),
+            unsubscribe_callback(wire, &markup),
+            ctx,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            subscribers::find_one(&db, CHAT_ID, 42)
+                .await
+                .unwrap()
+                .is_some(),
+            fail_delete
+        );
+        let requests = server.received_requests().await.unwrap();
+        let answers = requests
+            .iter()
+            .filter(|r| r.url.path().ends_with("/AnswerCallbackQuery"))
+            .collect::<Vec<_>>();
+        assert_eq!(answers.len(), 1);
+        let answer = request_body(answers[0]);
+        assert_eq!(answer["callback_query_id"], "unsubscribe-callback");
+        if fail_delete {
+            assert_eq!(
+                requests.len(),
+                1,
+                "never edit or replace the recap on failure"
+            );
+            assert_eq!(answer["show_alert"], true);
+            assert_eq!(answer["text"], "取消訂閱時發生問題，請稍後再試！");
+        } else {
+            assert_eq!(requests.len(), 3);
+            assert!(answer.get("text").is_none());
+            let edit = request_body(
+                requests
+                    .iter()
+                    .find(|r| r.url.path().ends_with("/EditMessageReplyMarkup"))
+                    .unwrap(),
+            );
+            assert_eq!(edit["message_id"], 401);
+            let markup: Value = match &edit["reply_markup"] {
+                Value::String(raw) => serde_json::from_str(raw).unwrap(),
+                value => value.clone(),
+            };
+            assert_eq!(markup["inline_keyboard"], serde_json::json!([]));
+            let confirmation = request_body(
+                requests
+                    .iter()
+                    .find(|r| r.url.path().ends_with("/SendMessage"))
+                    .unwrap(),
+            );
+            assert_eq!(confirmation["parse_mode"], "HTML");
+            assert_eq!(
+                confirmation["text"],
+                "你已成功取消訂閱群組 <b>測試群</b> 的定時聊天回顧！"
+            );
+        }
+    }
 }
 
 #[tokio::test]
 async fn inline_unsubscribe_removes_only_clicked_button_and_sends_private_confirmation() {
     let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/telegram/bottest-token/AnswerCallbackQuery"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok":true,"result":true})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path("/telegram/bottest-token/EditMessageReplyMarkup"))
         .respond_with(
@@ -1466,22 +1796,22 @@ async fn inline_unsubscribe_removes_only_clicked_button_and_sends_private_confir
 
     let fixture = SchemaFixture::new();
     let database = fixture.bootstrap_database().await;
+    feature_flags::set_language(
+        &database,
+        CHAT_ID,
+        "supergroup",
+        "Parity <Lab> & Friends",
+        "zh-TW",
+    )
+    .await
+    .unwrap();
     subscribers::subscribe(&database, CHAT_ID, 42)
         .await
         .expect("plant subscriber");
     let state = Arc::new(InMemoryRecapStateStore::new(Arc::new(TestClock::new(
         START_MS,
     ))));
-    let markup = build_subscriber_vote_keyboard(
-        state.as_ref(),
-        CHAT_ID,
-        "Parity <Lab> & Friends",
-        42,
-        LOG_ID,
-        ReactionCounts::default(),
-    )
-    .await
-    .expect("subscriber keyboard");
+    let markup = legacy_subscriber_keyboard(state.as_ref(), "Parity <Lab> & Friends").await;
     let markup_value = serde_json::to_value(&markup).expect("serialize subscriber keyboard");
     let wire = markup_value["inline_keyboard"][1][0]["callback_data"]
         .as_str()
@@ -1504,7 +1834,19 @@ async fn inline_unsubscribe_removes_only_clicked_button_and_sends_private_confir
             .is_none()
     );
     let requests = server.received_requests().await.expect("Telegram requests");
-    assert_eq!(requests.len(), 2, "Go sends no callback answer");
+    assert_eq!(requests.len(), 3, "one edit, one confirmation, one answer");
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|r| r.url.path().ends_with("/AnswerCallbackQuery"))
+            .count(),
+        1
+    );
+    let requests = requests
+        .iter()
+        .filter(|r| !r.url.path().ends_with("/AnswerCallbackQuery"))
+        .cloned()
+        .collect::<Vec<_>>();
     let edit = request_body(&requests[0]);
     let edited_markup: Value = match &edit["reply_markup"] {
         Value::String(raw) => serde_json::from_str(raw).expect("reply markup JSON"),
@@ -1522,13 +1864,21 @@ async fn inline_unsubscribe_removes_only_clicked_button_and_sends_private_confir
     assert_eq!(confirmation["parse_mode"], "HTML");
     assert_eq!(
         confirmation["text"],
-        "已成功取消订阅群组 <b>Parity &amp;lt;Lab&amp;gt; &amp; Friends</b> 的定时聊天回顾。"
+        "你已成功取消訂閱群組 <b>Parity &amp;lt;Lab&amp;gt; &amp; Friends</b> 的定時聊天回顧！"
     );
 }
 
 #[tokio::test]
 async fn inline_unsubscribe_keeps_database_change_when_confirmation_fails() {
     let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/telegram/bottest-token/AnswerCallbackQuery"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok":true,"result":true})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path("/telegram/bottest-token/EditMessageReplyMarkup"))
         .respond_with(
@@ -1547,7 +1897,7 @@ async fn inline_unsubscribe_keeps_database_change_when_confirmation_fails() {
         .respond_with(ResponseTemplate::new(500).set_body_json(serde_json::json!({
             "ok": false,
             "error_code": 500,
-            "description": "Internal Server Error"
+            "description": "Internal Server Error: private-confirmation-marker"
         })))
         .expect(1)
         .mount(&server)
@@ -1561,16 +1911,7 @@ async fn inline_unsubscribe_keeps_database_change_when_confirmation_fails() {
     let state = Arc::new(InMemoryRecapStateStore::new(Arc::new(TestClock::new(
         START_MS,
     ))));
-    let markup = build_subscriber_vote_keyboard(
-        state.as_ref(),
-        CHAT_ID,
-        "Parity <Lab> & Friends",
-        42,
-        LOG_ID,
-        ReactionCounts::default(),
-    )
-    .await
-    .expect("subscriber keyboard");
+    let markup = legacy_subscriber_keyboard(state.as_ref(), "Parity <Lab> & Friends").await;
     let markup_value = serde_json::to_value(&markup).expect("serialize subscriber keyboard");
     let wire = markup_value["inline_keyboard"][1][0]["callback_data"]
         .as_str()
@@ -1578,6 +1919,22 @@ async fn inline_unsubscribe_keeps_database_change_when_confirmation_fails() {
         .to_owned();
     let context = command_context(&server, database.clone(), state).await;
 
+    #[derive(Default)]
+    struct Output(std::sync::Mutex<Vec<u8>>);
+    impl std::io::Write for &Output {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let logs = Arc::new(Output::default());
+    let _other = tracing::Dispatch::new(tracing_subscriber::registry());
+    let subscriber = tracing_subscriber::fmt().with_writer(logs.clone()).finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
     RecapHandlers::handle_callback_query(
         context.config.telegram.bot(),
         unsubscribe_callback(&wire, &markup_value),
@@ -1585,6 +1942,10 @@ async fn inline_unsubscribe_keeps_database_change_when_confirmation_fails() {
     )
     .await
     .expect("Go logs and swallows confirmation delivery failure");
+
+    let events = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert!(events.contains("failed to send unsubscribe confirmation"));
+    assert!(!events.contains("private-confirmation-marker"));
 
     assert!(
         subscribers::find_one(&database, CHAT_ID, 42)
@@ -1595,15 +1956,41 @@ async fn inline_unsubscribe_keeps_database_change_when_confirmation_fails() {
 }
 
 #[tokio::test]
-async fn ordinary_left_member_removes_one_row_while_bot_self_is_skipped() {
+async fn ordinary_leave_removes_all_actor_duplicates_but_spares_bot_self_and_other_memberships() {
     let fixture = SchemaFixture::new();
     let database = fixture.bootstrap_database().await;
+    let me = bot_me();
+    let bot_id = i64::try_from(me.id.0).unwrap();
+    let other_chat = CHAT_ID - 1;
+    for (chat_id, user_id) in [(CHAT_ID, bot_id), (CHAT_ID, 43), (other_chat, 42)] {
+        subscribers::insert_unchecked(&database, chat_id, user_id)
+            .await
+            .unwrap();
+    }
+    let mut unaffected = subscribers::list(&database, CHAT_ID).await.unwrap();
+    unaffected.sort_by_key(|row| row.user_id);
+    assert_eq!(
+        unaffected.iter().map(|row| row.user_id).collect::<Vec<_>>(),
+        [43, bot_id]
+    );
+    let elsewhere = subscribers::list(&database, other_chat).await.unwrap();
+    assert_eq!(elsewhere.len(), 1);
+    assert_eq!(elsewhere[0].user_id, 42);
     subscribers::insert_unchecked(&database, CHAT_ID, 42)
         .await
         .expect("first subscriber row");
     subscribers::insert_unchecked(&database, CHAT_ID, 42)
         .await
         .expect("duplicate subscriber row");
+    assert_eq!(
+        subscribers::list(&database, CHAT_ID)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|row| row.user_id == 42)
+            .count(),
+        2
+    );
     let context_server = MockServer::start().await;
     let state = Arc::new(InMemoryRecapStateStore::new(Arc::new(TestClock::new(
         START_MS,
@@ -1615,38 +2002,25 @@ async fn ordinary_left_member_removes_one_row_while_bot_self_is_skipped() {
         "first_name": "Ada"
     }));
 
-    handle_chat_member_left(
-        left_member_message(serde_json::to_value(&left_user).expect("left user JSON")),
-        left_user,
-        bot_me(),
-        context.clone(),
-    )
-    .await
-    .expect("ordinary member-left event");
-    assert_eq!(
-        subscribers::list(&database, CHAT_ID)
-            .await
-            .expect("rows")
-            .len(),
-        1
-    );
-
-    let me = bot_me();
-    handle_chat_member_left(
-        left_member_message(serde_json::to_value(&me.user).expect("bot user JSON")),
-        me.user.clone(),
-        me,
-        context,
-    )
-    .await
-    .expect("bot member-left event");
-    assert_eq!(
-        subscribers::list(&database, CHAT_ID)
-            .await
-            .expect("rows")
-            .len(),
-        1
-    );
+    // A surviving duplicate would still authorize an automatic private copy.
+    // Bot removal is handled separately through my_chat_member.
+    for departed in [left_user, me.user.clone()] {
+        handle_chat_member_left(
+            left_member_message(serde_json::to_value(&departed).unwrap()),
+            departed,
+            me.clone(),
+            context.clone(),
+        )
+        .await
+        .unwrap();
+        let mut remaining = subscribers::list(&database, CHAT_ID).await.unwrap();
+        remaining.sort_by_key(|row| row.user_id);
+        assert_eq!(remaining, unaffected);
+        assert_eq!(
+            subscribers::list(&database, other_chat).await.unwrap(),
+            elsewhere
+        );
+    }
 }
 
 #[tokio::test]
@@ -1787,24 +2161,18 @@ async fn disabled_subscription_tracks_only_the_group_error_response() {
     let response = request_body(&requests[0]);
     assert_eq!(
         response["text"],
-        "聊天记录回顾功能在当前群组尚未启用，需要在群组管理员通过 /configure_recap 命令配置功能启用后才可以订阅聊天回顾哦。"
+        "Chat recaps are not enabled in this group yet. A group admin needs to turn them on with /configure_recap before you can subscribe."
     );
 }
 
-/// Go `processExceptionError` (`pkg/bots/tgbot/handler.go:117-156`) builds the
-/// `ExceptionError` edit branch as a bare `NewEditMessageText(chatID,
-/// editMessage.MessageID, message)`: it never reads `ExceptionError.replyMarkup`,
-/// even though `callback_query.go:381-400`'s `handleCallbackQueryUnsubscribe`
-/// calls `WithReplyMarkup(...)`. This locks in that the wire edit drops the
-/// existing subscriber keyboard rather than preserving it.
+/// Go 91184ab shows an alert instead of overwriting the old subscriber recap.
 #[tokio::test]
-async fn expired_inline_unsubscribe_edits_a_bare_wire_error_dropping_all_buttons() {
+async fn expired_inline_unsubscribe_alerts_without_touching_the_recap() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/telegram/bottest-token/EditMessageText"))
+        .and(path("/telegram/bottest-token/AnswerCallbackQuery"))
         .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(telegram_message_result(401, 42, "private", "error")),
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok":true,"result":true})),
         )
         .expect(1)
         .mount(&server)
@@ -1817,16 +2185,7 @@ async fn expired_inline_unsubscribe_edits_a_bare_wire_error_dropping_all_buttons
     let state = Arc::new(InMemoryRecapStateStore::new(Arc::new(TestClock::new(
         START_MS,
     ))));
-    let markup = build_subscriber_vote_keyboard(
-        state.as_ref(),
-        CHAT_ID,
-        "Parity <Lab> & Friends",
-        42,
-        LOG_ID,
-        ReactionCounts::default(),
-    )
-    .await
-    .expect("subscriber keyboard");
+    let markup = legacy_subscriber_keyboard(state.as_ref(), "Parity <Lab> & Friends").await;
     let markup_value = serde_json::to_value(&markup).expect("serialize subscriber keyboard");
     let wire = markup_value["inline_keyboard"][1][0]["callback_data"]
         .as_str()
@@ -1854,28 +2213,25 @@ async fn expired_inline_unsubscribe_edits_a_bare_wire_error_dropping_all_buttons
             .is_some()
     );
     let requests = server.received_requests().await.expect("Telegram request");
-    let edit = request_body(&requests[0]);
-    assert_eq!(edit["text"], "取消订阅时出现了问题，请稍后再试！");
-    assert!(
-        edit.get("parse_mode").is_none(),
-        "Go's ExceptionError edit has no parse mode"
+    assert_eq!(requests.len(), 1, "no public edit, post or keyboard change");
+    let alert = request_body(&requests[0]);
+    assert_eq!(alert["callback_query_id"], "unsubscribe-callback");
+    assert_eq!(alert["show_alert"], true);
+    assert_eq!(
+        alert["text"],
+        "Something went wrong while unsubscribing. Please try again later."
     );
-    assert!(
-        edit.get("reply_markup").is_none(),
-        "Go's ExceptionError edit never reads replyMarkup and drops the existing keyboard"
-    );
+    assert!(alert.get("reply_markup").is_none() && alert.get("parse_mode").is_none());
 }
 
 #[tokio::test]
-async fn expired_inline_unsubscribe_swallows_failed_error_edit() {
+async fn expired_inline_unsubscribe_swallows_failed_alert_without_public_fallback() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/telegram/bottest-token/EditMessageText"))
-        .respond_with(ResponseTemplate::new(500).set_body_json(serde_json::json!({
-            "ok": false,
-            "error_code": 500,
-            "description": "Internal Server Error"
-        })))
+        .and(path("/telegram/bottest-token/AnswerCallbackQuery"))
+        .respond_with(ResponseTemplate::new(500).set_body_json(
+            serde_json::json!({"ok":false,"error_code":500,"description":"Internal Server Error"}),
+        ))
         .expect(1)
         .mount(&server)
         .await;
@@ -1887,16 +2243,7 @@ async fn expired_inline_unsubscribe_swallows_failed_error_edit() {
     let state = Arc::new(InMemoryRecapStateStore::new(Arc::new(TestClock::new(
         START_MS,
     ))));
-    let markup = build_subscriber_vote_keyboard(
-        state.as_ref(),
-        CHAT_ID,
-        "Parity <Lab> & Friends",
-        42,
-        LOG_ID,
-        ReactionCounts::default(),
-    )
-    .await
-    .expect("subscriber keyboard");
+    let markup = legacy_subscriber_keyboard(state.as_ref(), "Parity <Lab> & Friends").await;
     let markup_value = serde_json::to_value(&markup).expect("serialize subscriber keyboard");
     let wire = markup_value["inline_keyboard"][1][0]["callback_data"]
         .as_str()
@@ -1915,7 +2262,7 @@ async fn expired_inline_unsubscribe_swallows_failed_error_edit() {
         context,
     )
     .await
-    .expect("Go logs and swallows callback error edit failure");
+    .expect("one failed alert must not edit the original message");
 
     assert!(
         subscribers::find_one(&database, CHAT_ID, 42)
@@ -1923,11 +2270,20 @@ async fn expired_inline_unsubscribe_swallows_failed_error_edit() {
             .expect("subscriber lookup")
             .is_some()
     );
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn inline_unsubscribe_from_another_actor_is_silent_and_keeps_the_row() {
     let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/telegram/bottest-token/AnswerCallbackQuery"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"ok":true,"result":true})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
     let fixture = SchemaFixture::new();
     let database = fixture.bootstrap_database().await;
     subscribers::subscribe(&database, CHAT_ID, 42)
@@ -1936,16 +2292,7 @@ async fn inline_unsubscribe_from_another_actor_is_silent_and_keeps_the_row() {
     let state = Arc::new(InMemoryRecapStateStore::new(Arc::new(TestClock::new(
         START_MS,
     ))));
-    let markup = build_subscriber_vote_keyboard(
-        state.as_ref(),
-        CHAT_ID,
-        "Parity <Lab> & Friends",
-        42,
-        LOG_ID,
-        ReactionCounts::default(),
-    )
-    .await
-    .expect("subscriber keyboard");
+    let markup = legacy_subscriber_keyboard(state.as_ref(), "Parity <Lab> & Friends").await;
     let markup_value = serde_json::to_value(&markup).expect("serialize subscriber keyboard");
     let wire = markup_value["inline_keyboard"][1][0]["callback_data"]
         .as_str()
@@ -1967,13 +2314,14 @@ async fn inline_unsubscribe_from_another_actor_is_silent_and_keeps_the_row() {
             .expect("subscriber lookup")
             .is_some()
     );
-    assert!(
-        server
-            .received_requests()
-            .await
-            .expect("Telegram requests")
-            .is_empty()
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(
+        requests.len(),
+        1,
+        "a foreign actor gets only an acknowledgement"
     );
+    assert!(requests[0].url.path().ends_with("/AnswerCallbackQuery"));
+    assert!(request_body(&requests[0]).get("text").is_none());
 }
 
 #[tokio::test]
@@ -2147,7 +2495,7 @@ async fn subscribe_command_private_chat_rejects_without_tracking() {
     let reply = request_body(&requests[0]);
     assert_eq!(
         reply["text"],
-        "只有在群组和超级群组内才可以订阅定时的聊天记录回顾哦！"
+        "Scheduled chat recaps can only be subscribed to in groups and supergroups."
     );
     assert_eq!(reply["reply_parameters"]["message_id"], 95);
     assert!(reply.get("parse_mode").is_none());
@@ -2201,7 +2549,7 @@ async fn subscribe_command_anonymous_bot_rejects_and_tracks_response() {
     let response = request_body(&requests[0]);
     assert_eq!(
         response["text"],
-        "匿名管理员无法订阅定时的聊天记录回顾哦！如果需要订阅定时的聊天记录回顾，必须先将发送角色切换为普通用户然后再试哦。"
+        "Anonymous admins can't subscribe to scheduled chat recaps. Switch to your personal account and try again."
     );
     assert!(response.get("parse_mode").is_none());
     assert_eq!(response["reply_parameters"]["message_id"], 78);
@@ -2282,7 +2630,7 @@ async fn subscribe_command_db_failure_after_dm_sends_error_and_leaves_no_row() {
     let error_reply = request_body(&requests[1]);
     assert_eq!(
         error_reply["text"],
-        "订阅群组定时聊天回顾时出现问题，请稍后再试！"
+        "Something went wrong while subscribing to the scheduled chat recaps. Please try again later."
     );
     assert_eq!(error_reply["reply_parameters"]["message_id"], 77);
     assert!(error_reply.get("parse_mode").is_none());
@@ -2325,7 +2673,7 @@ async fn unsubscribe_command_private_chat_rejects_without_tracking() {
     let reply = request_body(&requests[0]);
     assert_eq!(
         reply["text"],
-        "只有在群组和超级群组内才可以取消订阅定时的聊天记录回顾哦！"
+        "Scheduled chat recaps can only be unsubscribed from in groups and supergroups."
     );
     assert_eq!(reply["reply_parameters"]["message_id"], 95);
     assert!(reply.get("parse_mode").is_none());
@@ -2423,7 +2771,7 @@ async fn unsubscribe_command_db_failure_sends_error_and_keeps_row() {
     let error_reply = request_body(&requests[0]);
     assert_eq!(
         error_reply["text"],
-        "订阅群组定时聊天回顾时出现问题，请稍后再试！"
+        "Something went wrong while unsubscribing. Please try again later."
     );
     assert_eq!(error_reply["reply_parameters"]["message_id"], 77);
     assert!(error_reply.get("parse_mode").is_none());
@@ -2432,6 +2780,7 @@ async fn unsubscribe_command_db_failure_sends_error_and_keeps_row() {
 #[tokio::test]
 async fn start_continuation_subscribe_db_failure_sends_error_and_keeps_context_reusable() {
     let server = MockServer::start().await;
+    mount_start_actor_membership(&server).await;
     Mock::given(method("POST"))
         .and(path("/telegram/bottest-token/SendMessage"))
         .respond_with(
@@ -2489,12 +2838,221 @@ async fn start_continuation_subscribe_db_failure_sends_error_and_keeps_context_r
         "the context must stay reusable after a failed subscribe"
     );
     let requests = server.received_requests().await.expect("Telegram request");
-    assert_eq!(requests.len(), 1);
-    let error_reply = request_body(&requests[0]);
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].url.path().ends_with("/GetChatMember"));
+    assert!(requests[1].url.path().ends_with("/SendMessage"));
+    let error_reply = request_body(&requests[1]);
     assert_eq!(
         error_reply["text"],
-        "订阅群组定时聊天回顾时出现问题，请稍后再试！"
+        "Something went wrong while subscribing to the scheduled chat recaps. Please try again later."
     );
     assert_eq!(error_reply["reply_parameters"]["message_id"], 91);
     assert!(error_reply.get("parse_mode").is_none());
+}
+
+// A Go start context identifies only a group. The actor must still belong to
+// that group when the link is redeemed, including after a process restart.
+mod start_membership {
+    use super::*;
+    use keys::StartContextDomain::{self, PrivateSubscription, SubscribeRecap};
+    use serde_json::json;
+    use std::{sync::Mutex, time::Duration};
+    use tokio::{sync::Notify, time::timeout};
+
+    const TITLE: &str = "PrivateSource4917";
+
+    async fn leave(ctx: Arc<AppContext>) {
+        let actor = json!({"id":42,"is_bot":false,"first_name":"Ada"});
+        handle_chat_member_left(
+            left_member_message(actor.clone()),
+            user(actor),
+            bot_me(),
+            ctx,
+        )
+        .await
+        .unwrap();
+    }
+
+    fn membership(case: &str) -> ResponseTemplate {
+        if case == "unavailable" {
+            return ResponseTemplate::new(503).set_body_json(json!({
+                "ok":false,"error_code":503,"description":"Service unavailable"
+            }));
+        }
+        let mut result = match case {
+            "administrator" => telegram_administrator_result()["result"].clone(),
+            "creator" => json!({"status":"creator","is_anonymous":false}),
+            "restricted-in" | "restricted-out" => json!({
+                "status":"restricted","is_member":case == "restricted-in","until_date":0,
+                "can_send_messages":false,"can_send_audios":false,"can_send_documents":false,
+                "can_send_photos":false,"can_send_videos":false,"can_send_video_notes":false,
+                "can_send_voice_notes":false,"can_send_polls":false,"can_send_other_messages":false,
+                "can_add_web_page_previews":false,"can_change_info":false,"can_invite_users":false,
+                "can_pin_messages":false,"can_manage_topics":false
+            }),
+            "kicked" => json!({"status":"kicked","until_date":0}),
+            "left" => json!({"status":"left"}),
+            "member" | "wrong-id" | "departing" => json!({"status":"member"}),
+            _ => unreachable!(),
+        };
+        result["user"] =
+            json!({"id":if case == "wrong-id" {43} else {42},"is_bot":false,"first_name":"Ada"});
+        ResponseTemplate::new(200).set_body_json(json!({"ok":true,"result":result}))
+    }
+
+    async fn redeem(domain: StartContextDomain, case: &'static str, allowed: bool) {
+        let server = MockServer::start().await;
+        let db = private_mode_database().await;
+        let clock = Arc::new(TestClock::new(START_MS));
+        let state = Arc::new(InMemoryRecapStateStore::new(clock.clone()));
+        let token = domain.token(CHAT_ID);
+        let payload = encode_start_context(CHAT_ID, TITLE).unwrap();
+        state
+            .put_start_context(domain, &token, &payload)
+            .await
+            .unwrap();
+        if case == "left" {
+            subscribers::subscribe(&db, CHAT_ID, 42).await.unwrap();
+            leave(command_context(&server, db.clone(), state.clone()).await).await;
+        }
+        clock.advance_ms(23 * 60 * 60 * 1_000);
+        assert_eq!(
+            state
+                .get_start_context(domain, &token)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some(payload.as_str())
+        );
+        assert!(subscribers::list(&db, CHAT_ID).await.unwrap().is_empty());
+        let ctx = command_context(&server, db.clone(), state.clone()).await;
+        let started = Arc::new(Notify::new());
+        let signal = started.clone();
+        let (release, gate) = std::sync::mpsc::channel();
+        let gate = Mutex::new(gate);
+        Mock::given(path("/telegram/bottest-token/GetChatMember"))
+            .respond_with(move |_: &wiremock::Request| {
+                if case == "departing" {
+                    signal.notify_one();
+                    gate.lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(8))
+                        .unwrap();
+                }
+                membership(case)
+            })
+            .mount(&server)
+            .await;
+        Mock::given(path("/telegram/bottest-token/SendMessage"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(telegram_message_result(801, 42, "private", "reply")),
+            )
+            .mount(&server)
+            .await;
+        let bot = ctx.config.telegram.bot();
+        let message = start_message(&token);
+        let attempt = handle_start_continuation(&bot, &message, &token, &ctx);
+        tokio::pin!(attempt);
+        if case == "departing" {
+            tokio::select! {
+                _ = &mut attempt => panic!("start continuation completed without checking membership"),
+                () = started.notified() => {}
+            }
+            // No group lock may be held while awaiting Telegram. A late
+            // affirmative reply must not recreate the old authorization.
+            let departed = timeout(Duration::from_secs(3), leave(ctx.clone())).await;
+            release.send(()).unwrap();
+            departed.expect("the membership request blocked the departure");
+        }
+        attempt.await.unwrap();
+        let requests = server.received_requests().await.unwrap();
+        let subscribed = subscribers::find_one(&db, CHAT_ID, 42)
+            .await
+            .unwrap()
+            .is_some();
+        assert_eq!(
+            subscribed,
+            allowed && domain == SubscribeRecap,
+            "{domain:?} {case}"
+        );
+        let mut checks = 0;
+        let mut replies = 0;
+        for request in &requests {
+            let body = request_body(request);
+            match request.url.path() {
+                "/telegram/bottest-token/GetChatMember" => {
+                    assert_eq!(body["chat_id"], CHAT_ID);
+                    assert_eq!(body["user_id"], 42);
+                    checks += 1;
+                }
+                "/telegram/bottest-token/SendMessage" => {
+                    replies += 1;
+                    assert_eq!(body["chat_id"], 42);
+                    if allowed {
+                        assert!(checks > 0, "membership must precede disclosure");
+                        assert!(body["text"].as_str().unwrap().contains(TITLE));
+                        assert_eq!(
+                            body.get("reply_markup").is_some(),
+                            domain == PrivateSubscription
+                        );
+                    } else {
+                        assert!(!body.to_string().contains(TITLE), "{domain:?} {case}");
+                        assert!(body.get("reply_markup").is_none(), "no selector on denial");
+                    }
+                }
+                _ => panic!("unexpected model or Telegram action during start continuation"),
+            }
+        }
+        assert!(
+            checks > 0,
+            "source group lookup required for {domain:?} {case}"
+        );
+        if allowed {
+            assert_eq!(replies, 1);
+        } else {
+            assert!(
+                state
+                    .keys()
+                    .iter()
+                    .all(|key| !key.starts_with("callback_query/button_data/")),
+                "denied users must not receive fresh selector actions"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn unused_private_selector_link_checks_departed_actor_after_restart() {
+        redeem(PrivateSubscription, "left", false).await;
+    }
+
+    #[tokio::test]
+    async fn unused_subscription_link_cannot_resubscribe_departed_actor_after_restart() {
+        redeem(SubscribeRecap, "left", false).await;
+    }
+
+    #[tokio::test]
+    async fn both_start_links_deny_kicked_restricted_absent_unknown_or_mismatched_members() {
+        for domain in [PrivateSubscription, SubscribeRecap] {
+            for case in ["kicked", "restricted-out", "unavailable", "wrong-id"] {
+                redeem(domain, case, false).await;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn both_start_links_accept_current_members_including_restricted_members() {
+        for domain in [PrivateSubscription, SubscribeRecap] {
+            for case in ["creator", "administrator", "member", "restricted-in"] {
+                redeem(domain, case, true).await;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn departure_during_either_start_lookup_invalidates_the_late_member_reply() {
+        for domain in [PrivateSubscription, SubscribeRecap] {
+            redeem(domain, "departing", false).await;
+        }
+    }
 }

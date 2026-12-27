@@ -9,7 +9,7 @@ use std::{
 
 use async_trait::async_trait;
 use insights_bot_telegram_rs::{
-    config::TelegramConfig,
+    config::{Locale, TelegramConfig},
     services::{
         recap_delivery::{
             BeforeSendHook, PlainRecapSendRequest, RecapDeliveryConfig, RecapDeliveryError,
@@ -245,6 +245,29 @@ async fn formatting_errors_fall_back_to_unformatted_plain_text() {
 }
 
 #[tokio::test]
+async fn entity_parse_error_sends_visible_text_without_inline_formatting() {
+    let sender = FakeSender::with_errors(
+        [api_error(
+            400,
+            "Bad Request: can't parse entities: malformed markdown",
+        )],
+        [],
+    );
+    let rich = "## Recap\n\n<details><summary>詳細總結</summary>\n\n\
+        **Bold** _italic_ ~~removed~~ `code` [1](https://t.me/c/123/45)\\!\n\n</details>";
+    send_rich_recap_parts(&sender, config(&[rich]))
+        .await
+        .expect("entity parse failures should send plain text");
+
+    let plain = sender.plain_requests();
+    assert_eq!(plain.len(), 1);
+    assert_eq!(
+        plain[0].text,
+        "Recap\n\n詳細總結\n\nBold italic removed code 1 (https://t.me/c/123/45)!"
+    );
+}
+
+#[tokio::test]
 async fn every_go_format_signature_triggers_plain_fallback() {
     let signatures = [
         "can't parse entities",
@@ -288,6 +311,7 @@ async fn unrelated_errors_do_not_fall_back_and_keep_partial_deliveries() {
         ),
         api_error(400, "Bad Request: failed to parse reply_markup JSON"),
         api_error(400, "Bad Request: parse error"),
+        TelegramRichMessageError::Connect,
         TelegramRichMessageError::Transport,
     ];
 
@@ -312,6 +336,33 @@ async fn unrelated_errors_do_not_fall_back_and_keep_partial_deliveries() {
 }
 
 #[tokio::test]
+async fn partial_delivery_debug_omits_the_sent_message_and_proxy_echo() {
+    let first: Message = serde_json::from_value(serde_json::json!({
+        "message_id": 91,
+        "date": 1_710_000_000,
+        "chat": {"id": 123, "type": "private"},
+        "text": "SyntheticSentRecap"
+    }))
+    .unwrap();
+    let sender = FakeSender::with_rich_outcomes([
+        Ok(first),
+        Err(api_error(502, "Proxy echoed SyntheticRejectedRecap")),
+    ]);
+    let failure = send_rich_recap_parts(
+        &sender,
+        config(&["SyntheticSentRecap", "SyntheticRejectedRecap"]),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(failure.messages.len(), 1);
+    assert_eq!(failure.messages[0].text(), Some("SyntheticSentRecap"));
+    let diagnostic = format!("{failure:?}");
+    assert!(diagnostic.contains("502"));
+    assert!(!diagnostic.contains("SyntheticSentRecap"));
+    assert!(!diagnostic.contains("SyntheticRejectedRecap"));
+}
+
+#[tokio::test]
 async fn fallback_switches_every_remaining_part_to_plain_mode() {
     let sender = FakeSender::with_errors(
         [api_error(
@@ -330,6 +381,7 @@ async fn fallback_switches_every_remaining_part_to_plain_mode() {
     assert_eq!(plain.len(), 2);
     assert_eq!(plain[0].text, "first");
     assert_eq!(plain[1].text, "second");
+    assert!(plain.iter().all(|request| request.reply_markup.is_none()));
     assert_eq!(plain[1].reply_to_message_id, messages[0].id.0);
 }
 
@@ -423,13 +475,10 @@ async fn plain_fallback_splits_at_4096_utf16_units_and_replies_to_the_first() {
 /// End-to-end pipeline: `build_rich_recap_summary` → `compose_rich_recap_messages`
 /// → `send_rich_recap_parts`, mirroring Go's
 /// `TestRichRecapSummaryFallsBackToCompleteSegmentedPlainText`
-/// (insights-bot-go `internal/services/recapdelivery/delivery_test.go:300-364`).
+/// (Go 91184ab `internal/services/recapdelivery/delivery_test.go`).
 #[tokio::test]
 async fn full_pipeline_falls_back_to_complete_segmented_plain_text() {
-    let sender = FakeSender::with_errors(
-        [api_error(400, "Bad Request: invalid rich message markdown")],
-        [],
-    );
+    let i18n = insights_bot_telegram_rs::i18n::I18n::load_from_dir("locales").unwrap();
     let markup = keyboard();
     let condensed = CondensedExecutionTrace {
         generation: GenerationModelExecutionTrace {
@@ -450,63 +499,97 @@ async fn full_pipeline_falls_back_to_complete_segmented_plain_text() {
             ..Default::default()
         },
     };
-    let summary = build_rich_recap_summary(&RichRecapSummaryConfig {
-        title: "TG BOT 測試",
-        hours: 1,
-        initiator_name: "TestUser(測試...)",
-        initiator_user_id: 42,
-        condensed_summary: "### 測試摘要\n\n- **觸發方式**：/recap",
-        condensed_trace: Some(&condensed),
-        recap_trace: Some(&recap),
-        ..Default::default()
-    });
-    let detail = format!(
-        "## 討論內容\n\n{}\n\n參考 [1](https://t.me/c/123/45)。",
-        "這是需要分段的詳細內容。".repeat(500)
-    );
-    let parts = compose_rich_recap_messages(&summary, &[detail]);
-
-    let messages = send_rich_recap_parts(
-        &sender,
-        RecapDeliveryConfig {
-            chat_id: 123,
-            parts,
-            reply_to_message_id: 9,
-            reply_markup: Some(markup.clone()),
+    for locale in [Locale::ZhHant, Locale::En] {
+        let sender = FakeSender::with_errors(
+            [api_error(400, "Bad Request: invalid rich message markdown")],
+            [],
+        );
+        let summary = build_rich_recap_summary(&RichRecapSummaryConfig {
+            locale: insights_bot_telegram_rs::services::rich_recap::RecapLocale::new(&i18n, locale),
+            title: "TG BOT 測試",
+            hours: 1,
+            initiator_name: "TestUser(測試...)",
+            initiator_user_id: 42,
+            condensed_summary: "### 測試摘要\n\n- **觸發方式**：/recap",
+            condensed_trace: Some(&condensed),
+            recap_trace: Some(&recap),
             ..Default::default()
-        },
-    )
-    .await
-    .expect("plain fallback should complete delivery");
+        });
+        let detail = format!(
+            "## 討論內容\n\n{}\n\n參考 [1](https://t.me/c/123/45)。",
+            "這是需要分段的詳細內容。".repeat(500)
+        );
+        let parts = compose_rich_recap_messages(&summary, &[detail]);
 
-    assert_eq!(sender.rich_requests().len(), 1);
-    let plain = sender.plain_requests();
-    assert!(plain.len() >= 2, "the oversized detail must split");
-    assert_eq!(messages.len(), plain.len());
+        let messages = send_rich_recap_parts(
+            &sender,
+            RecapDeliveryConfig {
+                chat_id: 123,
+                parts,
+                reply_to_message_id: 9,
+                reply_markup: Some(markup.clone()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("plain fallback should complete delivery");
 
-    for (index, request) in plain.iter().enumerate() {
-        assert!(request.text.encode_utf16().count() <= 4096);
-        if index == 0 {
-            assert_eq!(request.reply_markup, Some(markup.clone()));
-            assert_eq!(request.reply_to_message_id, 9);
-        } else {
-            assert!(request.reply_markup.is_none());
-            assert_eq!(request.reply_to_message_id, messages[0].id.0);
+        assert_eq!(sender.rich_requests().len(), 1);
+        let plain = sender.plain_requests();
+        assert!(plain.len() >= 2, "the oversized detail must split");
+        assert_eq!(messages.len(), plain.len());
+
+        for (index, request) in plain.iter().enumerate() {
+            assert!(request.text.encode_utf16().count() <= 4096);
+            if index == 0 {
+                assert_eq!(request.reply_markup, Some(markup.clone()));
+                assert_eq!(request.reply_to_message_id, 9);
+            } else {
+                assert!(request.reply_markup.is_none());
+                assert_eq!(request.reply_to_message_id, messages[0].id.0);
+            }
         }
-    }
 
-    let joined = plain
-        .iter()
-        .map(|request| request.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(joined.contains("【TG BOT 測試】聊天回顧"));
-    assert!(joined.contains("用戶 TestUser(測試...) 發起 1 小時總結"));
-    assert!(!joined.contains("tg://user"));
-    assert!(joined.contains("模型資訊"));
-    assert!(joined.contains("Check：checkModel"));
-    assert!(!joined.contains("> "));
-    assert!(joined.contains("1 (https://t.me/c/123/45)"));
+        let joined = plain
+            .iter()
+            .map(|request| request.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if locale == Locale::ZhHant {
+            assert!(joined.contains("【TG BOT 測試】聊天回顧"));
+            assert!(joined.contains("使用者 TestUser(測試...) 發起 1 小時總結"));
+            assert!(joined.contains("濃縮總結\n\n測試摘要\n\n- 觸發方式：/recap"));
+            assert!(joined.contains("詳細總結\n\n討論內容"));
+            assert!(joined.contains("模型資訊"));
+            assert!(joined.contains("校對模型：checkModel"));
+            assert!(joined.contains(
+                "模型資訊\n\n\
+                 - 濃縮總結：condensedModel\n\
+                 - 詳細總結：detailModel\n\
+                 - 校對模型：checkModel"
+            ));
+            assert!(joined.ends_with("校對模型：checkModel"), "{joined}");
+        } else {
+            assert!(joined.contains("Chat recap: TG BOT 測試"));
+            assert!(joined.contains("TestUser(測試...) requested a 1-hour recap"));
+            assert!(joined.contains("Condensed summary\n\n測試摘要\n\n- 觸發方式：/recap"));
+            assert!(joined.contains("Detailed summary\n\n討論內容"));
+            assert!(joined.contains(
+                "Model info\n\n\
+                 - Condensed summary: condensedModel\n\
+                 - Detailed summary: detailModel\n\
+                 - Check model: checkModel"
+            ));
+            assert!(joined.ends_with("Check model: checkModel"), "{joined}");
+        }
+        assert!(!joined.contains("tg://user"));
+        assert!(!joined.contains("> "));
+        assert!(!joined.contains("<details"));
+        assert!(!joined.contains("</details>"));
+        assert!(!joined.contains("summary>"));
+        assert!(!joined.contains("\n\n\n"));
+        assert!(joined.contains("1 (https://t.me/c/123/45)"));
+    }
 }
 
 #[tokio::test]

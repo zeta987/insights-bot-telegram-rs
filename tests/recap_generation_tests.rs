@@ -3,6 +3,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use anyhow::Result;
 use insights_bot_telegram_rs::{
     config::{CondensedPromptConfig, OpenAiConfig as OpenAiSettings, RecapOpenAiConfig},
+    db::chat_history::RecapWindow,
     db::models::{TelegramChatHistory, TokenUsage},
     services::{
         message_capture::PrivateForwardedReplayChatHistory,
@@ -23,12 +24,14 @@ use wiremock::{
     matchers::{body_partial_json, method, path},
 };
 
+#[path = "recap_generation/reuse.rs"]
+mod reuse;
 mod support;
 use support::sqlite_fixture::SchemaFixture;
 
 fn history(message_id: i64, text: &str) -> TelegramChatHistory {
     TelegramChatHistory {
-        id: message_id,
+        id: uuid::Uuid::new_v4().to_string(),
         chat_id: -100_123,
         chat_type: "supergroup".to_owned(),
         chat_title: "Group".to_owned(),
@@ -53,10 +56,14 @@ fn history(message_id: i64, text: &str) -> TelegramChatHistory {
 
 fn recap_settings() -> RecapOpenAiConfig {
     RecapOpenAiConfig {
+        fact_check_enabled: true,
+        timezone_shift_seconds: 0,
         primary_model: "recap-primary".to_owned(),
         primary_backups: Vec::new(),
         condensed_model: "condensed-primary".to_owned(),
         condensed_backups: Vec::new(),
+        translation_model: "gemini-3.5-flash-lite".into(),
+        translation_backups: Vec::new(),
         check_model: None,
         check_backups: Vec::new(),
         token_limit: 4_096,
@@ -185,7 +192,7 @@ async fn private_forwarded_generation_removes_references_and_persists_go_log_sha
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
         .and(body_partial_json(json!({ "model": "recap-primary" })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(support::sse::response(json!({
             "id": "chatcmpl-private-forwarded",
             "object": "chat.completion",
             "created": 0,
@@ -410,6 +417,107 @@ async fn database_usage_recorder_writes_the_production_metric_shape() -> Result<
 }
 
 #[tokio::test]
+async fn group_generation_preserves_the_read_time_and_only_records_a_complete_range() -> Result<()>
+{
+    let fixture = SchemaFixture::new();
+    let database = fixture.bootstrap_database().await;
+    let server = MockServer::start().await;
+    let recap = recap_settings();
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(support::sse::response(json!({
+            "id": "chatcmpl-snapshot",
+            "object": "chat.completion",
+            "created": 0,
+            "model": "resolved-primary",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "Snapshot"},
+                "finish_reason": "stop"
+            }]
+        })))
+        .expect(4)
+        .mount(&server)
+        .await;
+    let service =
+        RecapGenerationService::new(database.clone(), openai_client(&server, &recap), &recap)?
+            .with_retry_delay(Duration::ZERO);
+    let at = 1_710_000_012_345_i64;
+    for (snapshot_at, dropped_message_ids, range) in [
+        (at, vec![], (101, 105)),
+        (at, vec![100, 106], (101, 105)),
+        (at, vec![103], (0, 0)),
+        (0, vec![], (101, 105)),
+    ] {
+        let window = RecapWindow {
+            histories: vec![
+                history(105, "last"),
+                history(101, "first"),
+                history(105, "duplicate"),
+            ],
+            snapshot_at,
+            dropped_message_ids,
+        };
+        let generated = service
+            .summarize_group_histories(-100_123, "supergroup", &window)
+            .await?;
+        let row: (String, String, i64, i64) = sqlx::query_as(
+            "SELECT CAST(created_at AS TEXT), CAST(updated_at AS TEXT), first_message_id, last_message_id
+             FROM log_chat_histories_recaps WHERE id = $1",
+        )
+        .bind(generated.log_id)
+        .fetch_one(&database.pool)
+        .await?;
+        assert_eq!(row.0.parse::<i64>()?, snapshot_at);
+        assert!(row.1.parse::<i64>()? > snapshot_at);
+        assert_eq!((row.2, row.3), range);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_controlled_markers_become_telegram_links_in_the_saved_recap() -> Result<()> {
+    let fixture = SchemaFixture::new();
+    let db = fixture.bootstrap_database().await;
+    let server = MockServer::start().await;
+    let cfg = recap_settings();
+    Mock::given(method("POST")).and(path("/v1/chat/completions"))
+        .respond_with(support::sse::response(json!({
+            "id":"synthetic-reference-check","created":0,"model":"test-detail",
+            "choices":[{"index":0,"message":{"role":"assistant",
+                "content":"Bare [6] [7], foreign [6](https://example.invalid), verified {{tg-ref:6,7}}"
+            },"finish_reason":"stop"}]
+        }))).expect(1).mount(&server).await;
+    let service = RecapGenerationService::new(db.clone(), openai_client(&server, &cfg), &cfg)?;
+    let rows = (101..=107).map(|id| history(id, "source")).collect();
+    let output = service
+        .summarize_group_histories(
+            -100_123,
+            "supergroup",
+            &RecapWindow {
+                histories: rows,
+                ..Default::default()
+            },
+        )
+        .await?;
+    assert_eq!(
+        output.unresolved_summaries,
+        ["Bare [6] [7], foreign 6, verified {{tg-ref:6,7}}"]
+    );
+    let saved: String =
+        sqlx::query_scalar("SELECT recap_outputs FROM log_chat_histories_recaps WHERE id=$1")
+            .bind(output.log_id)
+            .fetch_one(&db.pool)
+            .await?;
+    assert_eq!(
+        saved,
+        "Bare [6] [7], foreign 6, verified [1](https://t.me/c/123/106) [2](https://t.me/c/123/107)"
+    );
+    assert_eq!(output.summaries, [saved]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn group_generation_sanitizes_before_resolving_controlled_references() -> Result<()> {
     let fixture = SchemaFixture::new();
     let database = fixture.bootstrap_database().await;
@@ -418,7 +526,7 @@ async fn group_generation_sanitizes_before_resolving_controlled_references() -> 
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
         .and(body_partial_json(json!({ "model": "recap-primary" })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(support::sse::response(json!({
             "id": "chatcmpl-recap-generation",
             "object": "chat.completion",
             "created": 0,
@@ -447,13 +555,26 @@ async fn group_generation_sanitizes_before_resolving_controlled_references() -> 
         .with_retry_delay(Duration::ZERO);
 
     let generated = service
-        .summarize_group_histories(-100_456, "supergroup", &[source])
+        .summarize_group_histories(
+            -100_456,
+            "supergroup",
+            &RecapWindow {
+                histories: vec![source],
+                ..Default::default()
+            },
+        )
         .await?;
 
     assert_eq!(
         generated.summaries,
         vec!["Topic\n- external [1](https://t.me/c/456/101)"]
     );
+    assert_eq!(
+        generated.unresolved_summaries,
+        ["Topic\n- external {{tg-ref:1}}"]
+    );
+    assert_eq!(generated.virtual_to_real, HashMap::from([(1, 101)]));
+    assert!(!generated.unresolved_summaries[0].contains("t.me/"));
     assert_eq!(
         generated.trace.generation.primary_used_model,
         "resolved-primary"
@@ -500,7 +621,14 @@ async fn group_generation_retries_a_failed_slice_exactly_five_times() -> Result<
         .with_retry_delay(Duration::ZERO);
 
     let error = service
-        .summarize_group_histories(-100_456, "supergroup", &[source])
+        .summarize_group_histories(
+            -100_456,
+            "supergroup",
+            &RecapWindow {
+                histories: vec![source],
+                ..Default::default()
+            },
+        )
         .await
         .expect_err("five failed attempts must abort the detailed recap");
 
@@ -533,7 +661,7 @@ async fn group_generation_aggregates_every_successful_token_slice() -> Result<()
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
         .and(body_partial_json(json!({ "model": "recap-primary" })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(support::sse::response(json!({
             "id": "chatcmpl-recap-slice",
             "object": "chat.completion",
             "created": 0,
@@ -556,7 +684,14 @@ async fn group_generation_aggregates_every_successful_token_slice() -> Result<()
         .with_retry_delay(Duration::ZERO);
 
     let generated = service
-        .summarize_group_histories(-100_456, "supergroup", &[source])
+        .summarize_group_histories(
+            -100_456,
+            "supergroup",
+            &RecapWindow {
+                histories: vec![source],
+                ..Default::default()
+            },
+        )
         .await?;
 
     assert_eq!(generated.summaries.len(), slice_count);
@@ -635,7 +770,7 @@ async fn condensed_generation_sends_the_go_numbered_transcript() -> Result<()> {
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
         .and(body_partial_json(json!({ "model": "condensed-primary" })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(support::sse::response(json!({
             "id": "chatcmpl-condensed-generation",
             "object": "chat.completion",
             "created": 0,
@@ -704,7 +839,7 @@ async fn group_generation_persists_a_log_when_sanitization_removes_every_summary
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
         .and(body_partial_json(json!({ "model": "recap-primary" })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(support::sse::response(json!({
             "id": "chatcmpl-empty-after-sanitize",
             "object": "chat.completion",
             "created": 0,
@@ -727,7 +862,14 @@ async fn group_generation_persists_a_log_when_sanitization_removes_every_summary
         RecapGenerationService::new(database.clone(), openai_client(&server, &recap), &recap)?;
 
     let generated = service
-        .summarize_group_histories(-100_456, "supergroup", &[history(101, "hello")])
+        .summarize_group_histories(
+            -100_456,
+            "supergroup",
+            &RecapWindow {
+                histories: vec![history(101, "hello")],
+                ..Default::default()
+            },
+        )
         .await?;
 
     assert!(generated.summaries.is_empty());
@@ -754,7 +896,7 @@ async fn group_generation_returns_the_trace_when_recap_log_storage_fails() -> Re
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
         .and(body_partial_json(json!({ "model": "recap-primary" })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        .respond_with(support::sse::response(json!({
             "id": "chatcmpl-storage-failure",
             "object": "chat.completion",
             "created": 0,
@@ -776,7 +918,14 @@ async fn group_generation_returns_the_trace_when_recap_log_storage_fails() -> Re
     let service = RecapGenerationService::new(database, openai_client(&server, &recap), &recap)?;
 
     let error = service
-        .summarize_group_histories(-100_456, "supergroup", &[history(101, "hello")])
+        .summarize_group_histories(
+            -100_456,
+            "supergroup",
+            &RecapWindow {
+                histories: vec![history(101, "hello")],
+                ..Default::default()
+            },
+        )
         .await
         .expect_err("recap log write failure must fail detailed generation");
 

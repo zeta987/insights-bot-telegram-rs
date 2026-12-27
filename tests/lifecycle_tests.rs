@@ -292,6 +292,13 @@ async fn arming_the_dispatcher_leaves_the_runtime_timer_wheel_alive() {
         })))
         .mount(&server)
         .await;
+    Mock::given(method("POST"))
+        .and(path("/telegram/botlifecycle-token/GetWebhookInfo"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+          "ok":true,"result":{"url":"","has_custom_certificate":false,"pending_update_count":0}
+        })))
+        .mount(&server)
+        .await;
     for method_name in ["SetMyCommands", "DeleteWebhook"] {
         Mock::given(method("POST"))
             .and(path(format!("/telegram/botlifecycle-token/{method_name}")))

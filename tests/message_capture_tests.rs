@@ -1,8 +1,7 @@
 //! Task 5A — Telegram message preprocessing core.
 //!
-//! Behaviour is pinned to Go v1.0.0 commit
-//! `02aee8ce260165592e2152eb5a024a602e4eced1`:
-//! `internal/models/chathistories/chat_histories.go` for the extraction, the
+//! Behaviour is pinned to Go v1.2.0 commit `91184ab`:
+//! `internal/models/chathistories/{chat_histories,media}.go` for extraction, the
 //! reply snapshot, and the forwarding prefix, and `pkg/bots/tgbot/utils.go`
 //! plus `github.com/nekomeowww/xo@v1.9.6` `string.go` for the full name.
 //!
@@ -21,10 +20,12 @@ use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use insights_bot_telegram_rs::services::message_capture::{
     CapturedChat, CapturedEntity, CapturedEntityKind, CapturedMessage, CapturedUser, LinkPreviewer,
-    MessagePreprocessor, PreviewMeta, Summarizer, UnavailableLinkPreviewer, contains_cjk_char,
-    decode_utf16_lossy, full_name_from_first_and_last_name, go_string_from_bytes, query_unescape,
+    MessagePreprocessor, PreviewMeta, Summarizer, UnavailableLinkPreviewer,
+    captured_message_from_teloxide, contains_cjk_char, decode_utf16_lossy,
+    full_name_from_first_and_last_name, go_string_from_bytes, query_unescape,
     telegram_date_to_unix_millis,
 };
+use serde_json::{Value, json};
 
 // ---------------------------------------------------------------------------
 // Fakes
@@ -263,6 +264,217 @@ async fn caption_wins_over_text() {
     );
 }
 
+// Go 91184ab TestComposeHistoryTextRecordsMediaPlaceholders and
+// TestComposeHistoryTextUsesCachedDescriptions.
+mod media {
+    use super::*;
+    use insights_bot_telegram_rs::{
+        config::MediaConfig,
+        redis::{
+            media::{MediaCache, NORMAL_TTL, media_key},
+            recap_state::{InMemoryRecapStateStore, SystemClock},
+        },
+    };
+
+    fn config(enabled: bool) -> MediaConfig {
+        MediaConfig {
+            enabled,
+            model: "describe".into(),
+            backups: vec![],
+            max_file_bytes: 10 << 20,
+            max_voice_seconds: 300,
+            max_video_seconds: 180,
+            language: "English".into(),
+        }
+    }
+
+    fn photo(body: &str) -> CapturedMessage {
+        captured_message_from_teloxide(&wire_message(json!({
+            "photo":[{"file_id":"cat.jpg","file_unique_id":"cat","width":800,"height":600}],
+            "caption":body,
+            "caption_entities":[{"type":"custom_emoji","offset":2,"length":2,"custom_emoji_id":"41"}]
+        })))
+    }
+
+    #[tokio::test]
+    async fn scanned_media_respects_the_toggle_and_chat_key_before_adding_attribution() {
+        let cache = Arc::new(InMemoryRecapStateStore::new(Arc::new(SystemClock)));
+        let mut original = photo("好耶👅");
+        original.forward_from = Some(reply_author());
+        let chat = original.chat.id;
+        assert_eq!(
+            original.caption_entities[0].kind,
+            CapturedEntityKind::CustomEmoji { id: "41".into() }
+        );
+        for (kind, id, label) in [
+            ("photo", "cat", "一隻橘貓趴在鍵盤上"),
+            ("custom_emoji", "41", "流口水的花痴少女"),
+        ] {
+            cache
+                .set_description(&media_key(chat, kind, id), Some(label), NORMAL_TTL)
+                .await;
+        }
+        let processor = preprocessor(FakeLinkPreviewer::with(vec![]), FakeSummarizer::new())
+            .with_media(config(true), cache.clone());
+        let expected = "[photo: 一隻橘貓趴在鍵盤上] 好耶👅〔流口水的花痴少女〕";
+        let stored = processor.capture_message(&original).await.unwrap().unwrap();
+        assert_eq!(
+            stored.text,
+            format!("[forwarded from Ada Lovelace]: {expected}")
+        );
+        assert_eq!(processor.provisional_text(&original), "[photo] 好耶👅");
+        assert_eq!(
+            processor
+                .extract_text_guarded(Some(&original))
+                .await
+                .unwrap(),
+            expected
+        );
+        let mut reply = text_message("reply");
+        reply.reply_to_message = Some(Box::new(original.clone()));
+        let row = processor.capture_message(&reply).await.unwrap().unwrap();
+        assert_eq!(row.replied_to_text, expected);
+        let mut other = original.clone();
+        other.chat.id -= 1;
+        assert_eq!(
+            processor.extract_text_guarded(Some(&other)).await.unwrap(),
+            "[photo] 好耶👅"
+        );
+        let disabled = preprocessor(FakeLinkPreviewer::with(vec![]), FakeSummarizer::new())
+            .with_media(config(false), cache);
+        assert_eq!(
+            disabled
+                .extract_text_guarded(Some(&original))
+                .await
+                .unwrap(),
+            "好耶👅"
+        );
+        assert_eq!(disabled.provisional_text(&original), "好耶👅");
+        let mut media_only = photo("");
+        media_only.caption_entities.clear();
+        assert!(
+            disabled
+                .capture_message(&media_only)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(processor.provisional_text(&media_only), "[photo]");
+        assert_eq!(
+            processor
+                .capture_message(&media_only)
+                .await
+                .unwrap()
+                .unwrap()
+                .text,
+            "[photo: 一隻橘貓趴在鍵盤上]"
+        );
+    }
+
+    #[tokio::test]
+    async fn custom_emoji_labels_but_not_media_markers_count_toward_the_300_rune_limit() {
+        let message = photo(&format!("好耶👅{}", "字".repeat(296)));
+        let cache = Arc::new(InMemoryRecapStateStore::new(Arc::new(SystemClock)));
+        let summary = FakeSummarizer::with_one(vec![SummaryOutcome::Choices(vec!["short".into()])]);
+        let processor = preprocessor(FakeLinkPreviewer::with(vec![]), summary.clone())
+            .with_media(config(true), cache.clone());
+        let raw = processor
+            .extract_text_guarded(Some(&message))
+            .await
+            .unwrap();
+        assert_eq!(raw, format!("[photo] {}", message.caption));
+        assert!(summary.one_calls().is_empty());
+        let key = media_key(message.chat.id, "custom_emoji", "41");
+        cache.set_description(&key, None, 300).await;
+        assert_eq!(
+            processor
+                .extract_text_guarded(Some(&message))
+                .await
+                .unwrap(),
+            raw
+        );
+        assert!(summary.one_calls().is_empty());
+        cache.set_description(&key, Some("笑"), NORMAL_TTL).await;
+        assert_eq!(
+            processor
+                .extract_text_guarded(Some(&message))
+                .await
+                .unwrap(),
+            "[photo] short"
+        );
+        assert_eq!(
+            summary.one_calls(),
+            [(format!("好耶👅〔笑〕{}", "字".repeat(296)), None)]
+        );
+    }
+
+    #[tokio::test]
+    async fn custom_emoji_uses_utf16_positions_with_malformed_or_duplicate_entities() {
+        let mut message = captured_message_from_teloxide(&wire_message(json!({
+            "text":"👓👅💧👅",
+            "entities":[
+              {"type":"custom_emoji","offset":2,"length":2,"custom_emoji_id":"41"},
+              {"type":"custom_emoji","offset":6,"length":2,"custom_emoji_id":"41"},
+              {"type":"custom_emoji","offset":20,"length":2,"custom_emoji_id":"42"}
+            ]
+        })));
+        let cache = Arc::new(InMemoryRecapStateStore::new(Arc::new(SystemClock)));
+        for id in ["41", "42"] {
+            cache
+                .set_description(
+                    &media_key(message.chat.id, "custom_emoji", id),
+                    Some("笑"),
+                    NORMAL_TTL,
+                )
+                .await;
+        }
+        let processor = preprocessor(FakeLinkPreviewer::with(vec![]), FakeSummarizer::new())
+            .with_media(config(true), cache);
+        assert_eq!(
+            processor.extract_text_from_message(&message).await,
+            "👓👅〔笑〕💧👅〔笑〕"
+        );
+        message.caption = "👓👅💧👅".into();
+        assert_eq!(
+            processor.extract_text_from_message(&message).await,
+            "👓👅💧👅"
+        );
+    }
+
+    #[tokio::test]
+    async fn markers_are_joined_before_outer_trimming_even_on_forwarded_edits() {
+        let cache = Arc::new(InMemoryRecapStateStore::new(Arc::new(SystemClock)));
+        let processor = preprocessor(FakeLinkPreviewer::with(vec![]), FakeSummarizer::new())
+            .with_media(config(true), cache);
+        let mut message = photo("  really  ");
+        message.caption_entities.clear();
+        message.forward_from_chat = Some(CapturedChat {
+            title: "Archive".into(),
+            ..Default::default()
+        });
+        assert_eq!(processor.provisional_text(&message), "[photo]   really");
+        assert_eq!(
+            processor
+                .capture_edited_message(Some(&message))
+                .await
+                .unwrap()
+                .unwrap()
+                .text,
+            "[forwarded from Archive]: [photo]   really"
+        );
+        message.caption.clear();
+        assert_eq!(
+            processor
+                .capture_edited_message(Some(&message))
+                .await
+                .unwrap()
+                .unwrap()
+                .text,
+            "[forwarded from Archive]: [photo]"
+        );
+    }
+}
+
 #[tokio::test]
 async fn text_is_used_when_the_caption_is_empty() {
     let processor = preprocessor(FakeLinkPreviewer::with(Vec::new()), FakeSummarizer::new());
@@ -276,7 +488,7 @@ async fn text_is_used_when_the_caption_is_empty() {
 }
 
 #[tokio::test]
-async fn message_entities_are_applied_to_the_winning_caption() {
+async fn message_entities_never_rewrite_the_winning_caption() {
     let previewer = FakeLinkPreviewer::titled(&["Example"]);
     let processor = preprocessor(previewer.clone(), FakeSummarizer::new());
 
@@ -286,13 +498,13 @@ async fn message_entities_are_applied_to_the_winning_caption() {
 
     assert_eq!(
         processor.extract_text_from_message(&message).await,
-        format!("see [Example]({EXAMPLE_URL}) now")
+        format!("see {EXAMPLE_URL} now")
     );
-    assert_eq!(previewer.calls().len(), 1);
+    assert!(previewer.calls().is_empty());
 }
 
 #[tokio::test]
-async fn caption_entities_are_ignored() {
+async fn caption_entities_rewrite_the_winning_caption() {
     let previewer = FakeLinkPreviewer::titled(&["Example"]);
     let processor = preprocessor(previewer.clone(), FakeSummarizer::new());
 
@@ -302,9 +514,49 @@ async fn caption_entities_are_ignored() {
 
     assert_eq!(
         processor.extract_text_from_message(&message).await,
-        format!("see {EXAMPLE_URL} now")
+        format!("see [Example]({EXAMPLE_URL}) now")
+    );
+    assert_eq!(
+        previewer.calls(),
+        [(EXAMPLE_URL.to_owned(), Duration::from_secs(10))]
+    );
+}
+
+#[tokio::test]
+async fn only_caption_entities_rewrite_a_photo_caption_with_utf16_offsets() {
+    let previewer = FakeLinkPreviewer::with(Vec::new());
+    let processor = preprocessor(previewer.clone(), FakeSummarizer::new());
+    let wire = wire_message(json!({
+        "photo": [{"file_id": "photo", "file_unique_id": "one", "width": 4, "height": 5}],
+        "caption": " 😀 title ",
+        "caption_entities": [{"type": "text_link", "offset": 4, "length": 5, "url": "https://example.com/path"}]
+    }));
+    let message = captured_message_from_teloxide(&wire);
+    assert!(message.is_recordable());
+    assert_eq!(message.provisional_text(), "😀 title");
+    let raw = processor
+        .extract_text_guarded(Some(&message))
+        .await
+        .unwrap();
+    assert_eq!(raw, "😀 [title](https://example.com/path)");
+    let mut malformed = message;
+    malformed.caption_entities.push(url_entity(usize::MAX, 2));
+    malformed.caption_entities.push(url_entity(9, 2));
+    assert_eq!(
+        processor
+            .extract_text_guarded(Some(&malformed))
+            .await
+            .unwrap(),
+        raw
     );
     assert!(previewer.calls().is_empty());
+
+    let mut text = text_message("unlinked text");
+    text.caption_entities = vec![text_link_entity(0, 8, EXAMPLE_URL)];
+    assert_eq!(
+        processor.extract_text_from_message(&text).await,
+        "unlinked text"
+    );
 }
 
 #[tokio::test]
@@ -710,6 +962,19 @@ async fn a_decodable_href_is_replaced_by_its_unescaped_form() {
 }
 
 #[tokio::test]
+async fn a_nul_escape_preserves_the_encoded_href_for_postgres() {
+    let processor = preprocessor(FakeLinkPreviewer::with(Vec::new()), FakeSummarizer::new());
+    let mut message = text_message("link");
+    let href = "https://example.com/a%20b?q=x%00y+z";
+    message.entities = vec![text_link_entity(0, 4, href)];
+
+    assert_eq!(
+        processor.extract_text_from_message(&message).await,
+        format!("[link]({href})")
+    );
+}
+
+#[tokio::test]
 async fn a_malformed_escape_leaves_the_href_untouched() {
     let processor = preprocessor(FakeLinkPreviewer::with(Vec::new()), FakeSummarizer::new());
 
@@ -874,12 +1139,11 @@ async fn a_message_without_text_or_caption_produces_no_row() {
 }
 
 #[tokio::test]
-async fn the_reply_snapshot_bypasses_the_both_empty_guard() {
+async fn the_reply_snapshot_uses_the_same_empty_guard_as_a_standalone_message() {
     let processor = preprocessor(FakeLinkPreviewer::with(Vec::new()), FakeSummarizer::new());
 
-    // The very message that yields no row on its own still produces a reply
-    // snapshot, because Go's reply path calls extractTextWithSummarization
-    // directly instead of the guarded extractTextFromMessage.
+    // Go 91184ab chat_histories.go:229 and media.go:377 use composeHistoryText
+    // for replies, so an empty entity cannot synthesize a reply snapshot.
     let mut reply = text_message("");
     reply.message_id = 99;
     reply.from = reply_author();
@@ -889,6 +1153,16 @@ async fn the_reply_snapshot_bypasses_the_both_empty_guard() {
     let mut message = text_message("answering you");
     message.reply_to_message = Some(Box::new(reply));
 
+    let empty = processor.capture_message(&message).await.unwrap().unwrap();
+    assert_eq!(empty.replied_to_message_id, 0);
+    assert_eq!(empty.replied_to_user_id, 0);
+    assert_eq!(empty.replied_to_full_name, "");
+    assert_eq!(empty.replied_to_username, "");
+    assert_eq!(empty.replied_to_text, "");
+    assert_eq!(empty.replied_to_chat_type, "");
+
+    // A nonempty input still reaches entity rewriting before trimming.
+    message.reply_to_message.as_mut().unwrap().text = "  ".to_owned();
     let row = processor
         .capture_message(&message)
         .await
@@ -977,6 +1251,190 @@ async fn forward_from_chat_is_the_fallback() {
 // ---------------------------------------------------------------------------
 // Edited messages
 // ---------------------------------------------------------------------------
+
+fn wire_message(mut media: Value) -> teloxide::types::Message {
+    media["message_id"] = json!(1);
+    media["date"] = json!(1_700_000_000);
+    media["chat"] = json!({"id": -100123, "type": "supergroup", "title": "Parity Lab"});
+    media["from"] = json!({"id": 42, "first_name": "John", "is_bot": false});
+    serde_json::from_value(media).expect("valid Telegram media message")
+}
+
+// Go TestMayHaveBeenRecordedDoesNotDependOnMediaUnderstanding.
+#[tokio::test]
+async fn caption_removal_is_recordable_even_without_media_understanding() {
+    let previewer = FakeLinkPreviewer::with(Vec::new());
+    let summarizer = FakeSummarizer::new();
+    let processor = preprocessor(previewer.clone(), summarizer.clone());
+    // teloxide-core 0.11.2 uses a custom MIME deserializer without a
+    // default on voice, animation, video and audio. An incomplete fixture
+    // can deserialize as MessageKind::Empty instead of the intended media.
+    for (kind, mut file) in [
+        ("photo", json!({"width": 10, "height": 10})),
+        (
+            "sticker",
+            json!({
+                "width": 10, "height": 10, "type": "regular",
+                "is_animated": false, "is_video": false
+            }),
+        ),
+        ("voice", json!({"duration": 5, "mime_type": "audio/ogg"})),
+        ("video_note", json!({"duration": 5, "length": 10})),
+        (
+            "animation",
+            json!({
+                "width": 10, "height": 10, "duration": 5, "mime_type": "image/gif"
+            }),
+        ),
+        (
+            "video",
+            json!({
+                "width": 10, "height": 10, "duration": 5, "mime_type": "video/mp4"
+            }),
+        ),
+        ("audio", json!({"duration": 5, "mime_type": "audio/mpeg"})),
+        ("document", json!({"file_name": "test.pdf"})),
+    ] {
+        file["file_id"] = json!("file");
+        file["file_unique_id"] = json!("unique");
+        let value = if kind == "photo" { json!([file]) } else { file };
+        let wire = wire_message(json!({(kind): value}));
+        let decoded = serde_json::to_value(&wire).unwrap();
+        assert!(decoded.get(kind).is_some(), "teloxide dropped {kind}");
+        let message = captured_message_from_teloxide(&wire);
+        assert!(message.has_recordable_media, "{kind}");
+        assert!(message.is_recordable(), "{kind}");
+        assert_eq!(message.provisional_text(), "", "{kind}");
+        assert!(
+            processor.capture_message(&message).await.unwrap().is_none(),
+            "{kind}"
+        );
+    }
+    assert!(previewer.calls().is_empty());
+    assert!(summarizer.one_calls().is_empty());
+    assert!(text_message("hi").is_recordable());
+    assert!(!text_message("").is_recordable());
+    let mut caption = text_message("");
+    caption.caption = "hi".into();
+    assert!(caption.is_recordable());
+}
+
+#[test]
+fn location_venue_and_poll_edits_cannot_clear_a_recorded_message() {
+    let location = json!({"latitude": 25.03, "longitude": 121.56, "live_period": 900});
+    let live = wire_message(json!({"location": location}));
+    assert!(live.location().is_some());
+    let venue = wire_message(json!({
+        "venue": {"location": location, "title": "Taipei 101", "address": "Taipei"}
+    }));
+    assert!(venue.venue().is_some());
+    let poll = wire_message(json!({"poll": {
+        "id": "poll", "question": "Lunch?", "options": [{"text": "Yes", "voter_count": 0}],
+        "total_voter_count": 0, "is_closed": false, "is_anonymous": true, "type": "regular",
+        "allows_multiple_answers": false
+    }}));
+    assert!(poll.poll().is_some());
+    for wire in [live, venue, poll] {
+        assert!(!captured_message_from_teloxide(&wire).is_recordable());
+    }
+}
+
+#[tokio::test]
+async fn whitespace_only_edits_clear_text_without_storing_a_forward_header() {
+    let processor = preprocessor(FakeLinkPreviewer::with(Vec::new()), FakeSummarizer::new());
+    let mut message = text_message(" \t\n\u{3000}");
+    message.forward_from_chat = Some(CapturedChat {
+        title: "Channel".into(),
+        ..Default::default()
+    });
+    assert!(message.is_recordable());
+    assert_eq!(message.provisional_text(), "");
+    assert_eq!(message.history_text(&message.text), "");
+    assert!(message.private_replay(&message.text).is_none());
+    assert!(processor.capture_message(&message).await.unwrap().is_none());
+    assert!(
+        processor
+            .capture_edited_message(Some(&message))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    message.caption = "  ".into();
+    message.text = "ignored".into();
+    assert_eq!(message.provisional_text(), "");
+    assert!(processor.capture_message(&message).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn provisional_and_final_text_use_different_prefix_rules_for_each_destination() {
+    let previewer = FakeLinkPreviewer::titled(&["Example"]);
+    let processor = preprocessor(previewer.clone(), FakeSummarizer::new());
+    let mut message = text_message("ignored");
+    message.caption = format!("  {EXAMPLE_URL} ");
+    message.caption_entities = vec![url_entity(2, EXAMPLE_URL_UNITS)];
+    message.forward_from = Some(reply_author());
+    let provisional = message.provisional_text();
+    assert_eq!(provisional, EXAMPLE_URL);
+    assert_eq!(
+        message.history_text(&provisional),
+        format!("[forwarded from Ada Lovelace]: {EXAMPLE_URL}")
+    );
+    let replay = message.private_replay(&provisional).unwrap();
+    assert_eq!(replay.actor_display_name, "Ada Lovelace");
+    assert_eq!(replay.text, EXAMPLE_URL);
+    assert!(previewer.calls().is_empty());
+    message.forward_from_chat = Some(CapturedChat {
+        title: "Channel".into(),
+        ..Default::default()
+    });
+    let raw = processor
+        .extract_text_guarded(Some(&message))
+        .await
+        .unwrap();
+    assert_eq!(raw, format!("[Example]({EXAMPLE_URL})"));
+    assert_eq!(
+        message.history_text(&raw),
+        format!("[forwarded from Ada Lovelace]: {raw}")
+    );
+    assert_eq!(
+        message.private_replay(&raw).unwrap().text,
+        format!("[forwarded from Channel]: {raw}")
+    );
+    assert_eq!(previewer.calls().len(), 1);
+
+    message.forward_from = None;
+    message.caption = "  edited  ".into();
+    message.caption_entities.clear();
+    let edit = processor
+        .capture_edited_message(Some(&message))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(edit.text, "[forwarded from Channel]: edited");
+    let mut reply = text_message("  reply  ");
+    reply.reply_to_message = Some(Box::new(message));
+    let row = processor.capture_message(&reply).await.unwrap().unwrap();
+    assert_eq!(row.text, "reply");
+    assert_eq!(row.replied_to_text, "edited");
+}
+
+#[tokio::test]
+async fn trimming_happens_after_the_summary_threshold_and_before_forwarding() {
+    let summary = FakeSummarizer::with_one(vec![
+        SummaryOutcome::Choices(vec!["  short\n".into()]),
+        SummaryOutcome::Choices(vec![" \n ".into()]),
+    ]);
+    let processor = preprocessor(FakeLinkPreviewer::with(Vec::new()), summary.clone());
+    let mut message = text_message(&format!(" {} ", "長".repeat(298)));
+    message.forward_from = Some(reply_author());
+    let row = processor.capture_message(&message).await.unwrap().unwrap();
+    assert_eq!(row.text, "[forwarded from Ada Lovelace]: short");
+    assert!(processor.capture_message(&message).await.unwrap().is_none());
+    assert_eq!(
+        summary.one_calls(),
+        [(message.text.clone(), None), (message.text, None)]
+    );
+}
 
 #[tokio::test]
 async fn an_edited_message_yields_its_new_text() {

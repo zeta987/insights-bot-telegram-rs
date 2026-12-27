@@ -1,11 +1,80 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::LazyLock};
 
-use insights_bot_telegram_rs::services::rich_recap::{
-    CondensedExecutionTrace, ConditionalModelExecutionTrace, GenerationModelExecutionTrace,
-    RecapExecutionTrace, build_rich_recap_model_info, escape_rich_markdown_text,
-    resolve_rich_recap_references, sanitize_condensed_recap_markdown,
-    sanitize_detailed_recap_markdown, unescape_rich_markdown_text,
+use insights_bot_telegram_rs::{
+    config::Locale,
+    i18n::I18n,
+    services::rich_recap::{
+        CondensedExecutionTrace, ConditionalModelExecutionTrace, GenerationModelExecutionTrace,
+        RecapExecutionTrace, RecapLocale, TranslationExecutionTrace, build_rich_recap_model_info,
+        escape_rich_markdown_text, resolve_rich_recap_references,
+        sanitize_condensed_recap_markdown, sanitize_detailed_recap_markdown,
+        unescape_rich_markdown_text,
+    },
 };
+
+static LOCALES: LazyLock<I18n> =
+    LazyLock::new(|| I18n::load_from_dir("locales").expect("load repository locales"));
+
+fn recap_locale(locale: Locale) -> RecapLocale<'static> {
+    RecapLocale::new(&LOCALES, locale)
+}
+
+/// Localized fragments the model information tests expect.
+struct RecapLabels {
+    locale: Locale,
+    model_info_fold: &'static str,
+    condensed_line: &'static str,
+    detailed_line: &'static str,
+    translation_line: &'static str,
+    check_line: &'static str,
+    unavailable: &'static str,
+    not_configured: &'static str,
+    separator: &'static str,
+}
+
+static RECAP_LABELS: [RecapLabels; 3] = [
+    RecapLabels {
+        locale: Locale::En,
+        model_info_fold: "Model info",
+        condensed_line: "- Condensed summary: ",
+        detailed_line: "- Detailed summary: ",
+        translation_line: "- Translation model: ",
+        check_line: "- Check model: ",
+        unavailable: "Unavailable",
+        not_configured: "Not configured",
+        separator: ", ",
+    },
+    RecapLabels {
+        locale: Locale::ZhHant,
+        model_info_fold: "模型資訊",
+        condensed_line: "- 濃縮總結：",
+        detailed_line: "- 詳細總結：",
+        translation_line: "- 翻譯模型：",
+        check_line: "- 校對模型：",
+        unavailable: "無法取得",
+        not_configured: "未設定",
+        separator: "、",
+    },
+    RecapLabels {
+        locale: Locale::ZhHans,
+        model_info_fold: "模型信息",
+        condensed_line: "- 浓缩总结：",
+        detailed_line: "- 详细总结：",
+        translation_line: "- 翻译模型：",
+        check_line: "- 校对模型：",
+        unavailable: "信息不可用",
+        not_configured: "未设置",
+        separator: "、",
+    },
+];
+
+/// A generation whose gateway reported `model` for a successful primary call.
+fn used_primary(model: &str) -> GenerationModelExecutionTrace {
+    GenerationModelExecutionTrace {
+        primary_used_model: model.into(),
+        ..Default::default()
+    }
+}
 
 #[test]
 fn escaping_user_text_preserves_plain_content_without_active_markup() {
@@ -188,15 +257,26 @@ fn model_info_shows_configured_check_model_in_standby() {
         },
     };
 
-    let info = build_rich_recap_model_info(Some(&condensed), Some(&recap));
+    for labels in &RECAP_LABELS {
+        let info = build_rich_recap_model_info(
+            recap_locale(labels.locale),
+            Some(&condensed),
+            Some(&recap),
+            &[],
+        );
 
-    assert_eq!(
-        info,
-        "> **模型資訊**\n>\n> - 濃縮總結：condensedModel\n\
-> - 詳細總結：detailModel\n> - Check：checkModel"
-    );
-    for forbidden in ["完成", "待命", "🤖", "✅"] {
-        assert!(!info.contains(forbidden));
+        assert_eq!(
+            info,
+            format!(
+                "{}condensedModel\n{}detailModel\n{}checkModel",
+                labels.condensed_line, labels.detailed_line, labels.check_line
+            )
+        );
+        // The fold's summary line carries the title, so the list has no quote
+        // or bold heading of its own.
+        for forbidden in [">", labels.model_info_fold, "完成", "待命", "🤖", "✅"] {
+            assert!(!info.contains(forbidden), "found {forbidden}");
+        }
     }
 }
 
@@ -229,12 +309,19 @@ fn model_info_shows_the_check_backup_that_repaired_output() {
         },
     };
 
-    let info = build_rich_recap_model_info(Some(&condensed), Some(&recap));
+    for labels in &RECAP_LABELS {
+        let info = build_rich_recap_model_info(
+            recap_locale(labels.locale),
+            Some(&condensed),
+            Some(&recap),
+            &[],
+        );
 
-    assert!(info.contains("> - Check：checkBackup"));
-    assert!(!info.contains("修復"));
-    assert!(!info.contains("備用"));
-    assert_eq!(info.lines().count(), 5);
+        assert!(info.contains(&format!("{}checkBackup", labels.check_line)));
+        assert!(!info.contains("修復"));
+        assert!(!info.contains("備用"));
+        assert_eq!(info.lines().count(), 3);
+    }
 }
 
 #[test]
@@ -253,19 +340,19 @@ fn model_info_treats_backup_only_check_configuration_as_unset() {
         },
     };
 
-    let info = build_rich_recap_model_info(Some(&condensed), None);
+    for labels in &RECAP_LABELS {
+        let info =
+            build_rich_recap_model_info(recap_locale(labels.locale), Some(&condensed), None, &[]);
 
-    assert!(info.contains("> - Check：未設定"));
-    assert!(!info.contains("> - Check：checkBackup"));
+        assert!(info.contains(&format!("{}{}", labels.check_line, labels.not_configured)));
+        assert!(!info.contains(&format!("{}checkBackup", labels.check_line)));
+    }
 }
 
 #[test]
 fn model_info_lists_every_model_that_produced_detail_slices_once() {
     let condensed = CondensedExecutionTrace {
-        generation: GenerationModelExecutionTrace {
-            primary_used_model: "condensedModel".into(),
-            ..Default::default()
-        },
+        generation: used_primary("condensedModel"),
         ..Default::default()
     };
     let recap = RecapExecutionTrace {
@@ -278,18 +365,25 @@ fn model_info_lists_every_model_that_produced_detail_slices_once() {
         },
     };
 
-    let info = build_rich_recap_model_info(Some(&condensed), Some(&recap));
+    for labels in &RECAP_LABELS {
+        let info = build_rich_recap_model_info(
+            recap_locale(labels.locale),
+            Some(&condensed),
+            Some(&recap),
+            &[],
+        );
 
-    assert!(info.contains("> - 詳細總結：detailPrimary、detailBackup"));
+        assert!(info.contains(&format!(
+            "{}detailPrimary{}detailBackup",
+            labels.detailed_line, labels.separator
+        )));
+    }
 }
 
 #[test]
 fn model_info_prefers_the_resolved_successful_check_model() {
     let condensed = CondensedExecutionTrace {
-        generation: GenerationModelExecutionTrace {
-            primary_used_model: "condensedModel".into(),
-            ..Default::default()
-        },
+        generation: used_primary("condensedModel"),
         check: ConditionalModelExecutionTrace {
             attempted: true,
             succeeded: true,
@@ -302,10 +396,13 @@ fn model_info_prefers_the_resolved_successful_check_model() {
         },
     };
 
-    let info = build_rich_recap_model_info(Some(&condensed), None);
+    for labels in &RECAP_LABELS {
+        let info =
+            build_rich_recap_model_info(recap_locale(labels.locale), Some(&condensed), None, &[]);
 
-    assert!(info.contains("> - Check：resolvedCheck"));
-    assert!(!info.contains("> - Check：checkAlias"));
+        assert!(info.contains(&format!("{}resolvedCheck", labels.check_line)));
+        assert!(!info.contains(&format!("{}checkAlias", labels.check_line)));
+    }
 }
 
 #[test]
@@ -323,10 +420,13 @@ fn model_info_hides_a_failed_backup_model() {
         ..Default::default()
     };
 
-    let info = build_rich_recap_model_info(Some(&condensed), None);
+    for labels in &RECAP_LABELS {
+        let info =
+            build_rich_recap_model_info(recap_locale(labels.locale), Some(&condensed), None, &[]);
 
-    assert!(info.contains("> - 濃縮總結：資訊不可用"));
-    assert!(!info.contains("resolvedFailedBackup"));
+        assert!(info.contains(&format!("{}{}", labels.condensed_line, labels.unavailable)));
+        assert!(!info.contains("resolvedFailedBackup"));
+    }
 }
 
 #[test]
@@ -353,8 +453,453 @@ fn successful_check_repair_attributes_the_condensed_backup_source() {
         },
     };
 
-    let info = build_rich_recap_model_info(Some(&condensed), None);
+    for labels in &RECAP_LABELS {
+        let info =
+            build_rich_recap_model_info(recap_locale(labels.locale), Some(&condensed), None, &[]);
 
-    assert!(info.contains("> - 濃縮總結：resolvedBackupSource"));
-    assert!(info.contains("> - Check：resolvedCheck"));
+        assert!(info.contains(&format!("{}resolvedBackupSource", labels.condensed_line)));
+        assert!(info.contains(&format!("{}resolvedCheck", labels.check_line)));
+    }
+}
+
+#[test]
+fn model_info_keeps_the_configured_effort_suffix() {
+    let condensed = CondensedExecutionTrace {
+        generation: GenerationModelExecutionTrace {
+            primary_model: "gemini-3.8-flash-high".into(),
+            primary_used_model: "gemini-3.8-flash".into(),
+            ..Default::default()
+        },
+        check: ConditionalModelExecutionTrace {
+            attempted: true,
+            succeeded: true,
+            generation: GenerationModelExecutionTrace {
+                primary_model: "gpt-6.1-sol-xhigh".into(),
+                primary_used_model: "gpt-6.1-sol".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    };
+    let recap = RecapExecutionTrace {
+        generation: GenerationModelExecutionTrace {
+            primary_model: "gemini-4-carbon-high".into(),
+            primary_used_model: "gemini-4-carbon".into(),
+            backup_model: "gemini-3.8-flash-high, gpt-6.1-sol-xhigh".into(),
+            backup_used: true,
+            backup_requested_model: "gpt-6.1-sol-xhigh".into(),
+            backup_used_model: "gpt-6.1-sol".into(),
+            backup_succeeded: true,
+            ..Default::default()
+        },
+    };
+
+    for labels in &RECAP_LABELS {
+        let info = build_rich_recap_model_info(
+            recap_locale(labels.locale),
+            Some(&condensed),
+            Some(&recap),
+            &[],
+        );
+
+        assert_eq!(
+            info,
+            format!(
+                "{}{}\n{}{}\n{}{}",
+                labels.condensed_line,
+                escape_rich_markdown_text("gemini-3.8-flash-high"),
+                labels.detailed_line,
+                escape_rich_markdown_text(&format!(
+                    "gemini-4-carbon-high{}gpt-6.1-sol-xhigh",
+                    labels.separator
+                )),
+                labels.check_line,
+                escape_rich_markdown_text("gpt-6.1-sol-xhigh")
+            )
+        );
+    }
+}
+
+#[test]
+fn generation_model_names_are_displayed_as_configured_or_resolved() {
+    for (name, generation, expected) in [
+        (
+            "suffix dropped by gateway",
+            GenerationModelExecutionTrace {
+                primary_model: "gpt-6.1-sol-xhigh".into(),
+                primary_used_model: "gpt-6.1-sol".into(),
+                ..Default::default()
+            },
+            "gpt-6.1-sol-xhigh",
+        ),
+        (
+            "alias resolved to another model",
+            GenerationModelExecutionTrace {
+                primary_model: "checkAlias".into(),
+                primary_used_model: "resolvedCheck".into(),
+                ..Default::default()
+            },
+            "resolvedCheck",
+        ),
+        (
+            "resolved name longer than configured",
+            GenerationModelExecutionTrace {
+                primary_model: "gpt-6.1-sol".into(),
+                primary_used_model: "gpt-6.1-sol-2026-10-01".into(),
+                ..Default::default()
+            },
+            "gpt-6.1-sol-2026-10-01",
+        ),
+        (
+            "shared prefix without a suffix separator",
+            GenerationModelExecutionTrace {
+                primary_model: "gpt-6.1-solar".into(),
+                primary_used_model: "gpt-6.1-sol".into(),
+                ..Default::default()
+            },
+            "gpt-6.1-sol",
+        ),
+        (
+            "backup found in configured list",
+            GenerationModelExecutionTrace {
+                primary_failed: true,
+                backup_model: "gemini-4-carbon-high, gpt-6.1-sol-xhigh".into(),
+                backup_used: true,
+                backup_used_model: "gemini-4-carbon".into(),
+                backup_succeeded: true,
+                ..Default::default()
+            },
+            "gemini-4-carbon-high",
+        ),
+        (
+            "ambiguous backup list keeps resolved name",
+            GenerationModelExecutionTrace {
+                primary_failed: true,
+                backup_model: "gpt-6.1-sol-high, gpt-6.1-sol-xhigh".into(),
+                backup_used: true,
+                backup_used_model: "gpt-6.1-sol".into(),
+                backup_succeeded: true,
+                ..Default::default()
+            },
+            "gpt-6.1-sol",
+        ),
+        (
+            "requested backup settles ambiguity",
+            GenerationModelExecutionTrace {
+                primary_failed: true,
+                backup_model: "gpt-6.1-sol-high, gpt-6.1-sol-xhigh".into(),
+                backup_used: true,
+                backup_requested_model: "gpt-6.1-sol-xhigh".into(),
+                backup_used_model: "gpt-6.1-sol".into(),
+                backup_succeeded: true,
+                ..Default::default()
+            },
+            "gpt-6.1-sol-xhigh",
+        ),
+        (
+            "requested backup stands in for a missing resolved name",
+            GenerationModelExecutionTrace {
+                primary_failed: true,
+                backup_model: "gpt-6.1-sol-high, gpt-6.1-sol-xhigh".into(),
+                backup_used: true,
+                backup_requested_model: "gpt-6.1-sol-high".into(),
+                backup_succeeded: true,
+                ..Default::default()
+            },
+            "gpt-6.1-sol-high",
+        ),
+        (
+            "merged detail slices",
+            GenerationModelExecutionTrace {
+                primary_model: "gemini-4-carbon-high".into(),
+                primary_used_model: "gemini-4-carbon, gemini-4-carbon-preview".into(),
+                ..Default::default()
+            },
+            "gemini-4-carbon-high, gemini-4-carbon-preview",
+        ),
+        (
+            "failed primary without a backup",
+            GenerationModelExecutionTrace {
+                primary_model: "gpt-6.1-sol".into(),
+                primary_failed: true,
+                ..Default::default()
+            },
+            "Unavailable",
+        ),
+        (
+            "nothing recorded",
+            GenerationModelExecutionTrace::default(),
+            "unknown-model",
+        ),
+    ] {
+        let recap = RecapExecutionTrace { generation };
+        let info = build_rich_recap_model_info(recap_locale(Locale::En), None, Some(&recap), &[]);
+
+        assert_eq!(
+            info.lines().nth(1).map(str::to_owned),
+            Some(format!(
+                "- Detailed summary: {}",
+                escape_rich_markdown_text(expected)
+            )),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn model_info_renders_translations_in_every_locale_and_merges_models() {
+    let condensed = CondensedExecutionTrace {
+        generation: used_primary("condensedModel"),
+        check: ConditionalModelExecutionTrace {
+            attempted: true,
+            succeeded: true,
+            generation: GenerationModelExecutionTrace {
+                primary_model: "checkCondensed".into(),
+                primary_used_model: "checkCondensed".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    };
+    let recap = RecapExecutionTrace {
+        generation: used_primary("detailModel"),
+    };
+    let translations = [
+        TranslationExecutionTrace {
+            generation: GenerationModelExecutionTrace {
+                primary_model: "gemini-3.5-flash-lite".into(),
+                primary_used_model: "gemini-3.5-flash-lite".into(),
+                ..Default::default()
+            },
+            check: ConditionalModelExecutionTrace {
+                attempted: true,
+                succeeded: true,
+                generation: GenerationModelExecutionTrace {
+                    primary_model: "checkTranslationPrimary".into(),
+                    primary_used_model: "checkTranslationPrimary".into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        },
+        TranslationExecutionTrace {
+            generation: GenerationModelExecutionTrace {
+                primary_model: "gemini-3.5-flash-lite".into(),
+                primary_failed: true,
+                backup_model: "gemini-3.5-flash-backup".into(),
+                backup_used: true,
+                backup_requested_model: "gemini-3.5-flash-backup".into(),
+                backup_used_model: "gemini-3.5-flash-backup".into(),
+                backup_succeeded: true,
+                ..Default::default()
+            },
+            check: ConditionalModelExecutionTrace {
+                attempted: true,
+                succeeded: true,
+                generation: GenerationModelExecutionTrace {
+                    primary_model: "checkTranslationPrimary".into(),
+                    primary_failed: true,
+                    backup_model: "checkTranslationBackup".into(),
+                    backup_used: true,
+                    backup_requested_model: "checkTranslationBackup".into(),
+                    backup_used_model: "checkTranslationBackup".into(),
+                    backup_succeeded: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        },
+    ];
+
+    for labels in &RECAP_LABELS {
+        let info = build_rich_recap_model_info(
+            recap_locale(labels.locale),
+            Some(&condensed),
+            Some(&recap),
+            &translations,
+        );
+        let translation_models =
+            ["gemini-3.5-flash-lite", "gemini-3.5-flash-backup"].join(labels.separator);
+        let check_models = [
+            "checkCondensed",
+            "checkTranslationPrimary",
+            "checkTranslationBackup",
+        ]
+        .join(labels.separator);
+
+        assert_eq!(
+            info,
+            format!(
+                "{}condensedModel\n{}detailModel\n{}{}\n{}{}",
+                labels.condensed_line,
+                labels.detailed_line,
+                labels.translation_line,
+                escape_rich_markdown_text(&translation_models),
+                labels.check_line,
+                escape_rich_markdown_text(&check_models)
+            )
+        );
+    }
+}
+
+#[test]
+fn model_info_deduplicates_translations_and_overrides_the_standby_check() {
+    let condensed = CondensedExecutionTrace {
+        generation: used_primary("condensedModel"),
+        check: ConditionalModelExecutionTrace {
+            attempted: false,
+            generation: GenerationModelExecutionTrace {
+                primary_model: "checkAlias".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    };
+    let recap = RecapExecutionTrace {
+        generation: used_primary("detailModel"),
+    };
+    let translation = || TranslationExecutionTrace {
+        generation: GenerationModelExecutionTrace {
+            primary_model: "gemini-3.5-flash-lite".into(),
+            primary_used_model: "gemini-3.5-flash-lite".into(),
+            ..Default::default()
+        },
+        check: ConditionalModelExecutionTrace {
+            attempted: true,
+            succeeded: true,
+            generation: GenerationModelExecutionTrace {
+                primary_model: "checkAlias".into(),
+                primary_used_model: "resolvedCheck".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    };
+
+    let info = build_rich_recap_model_info(
+        recap_locale(Locale::En),
+        Some(&condensed),
+        Some(&recap),
+        &[translation(), translation()],
+    );
+
+    assert_eq!(
+        info,
+        format!(
+            "- Condensed summary: condensedModel\n\
+- Detailed summary: detailModel\n\
+- Translation model: {}\n\
+- Check model: resolvedCheck",
+            escape_rich_markdown_text("gemini-3.5-flash-lite")
+        )
+    );
+}
+
+#[test]
+fn model_info_reports_unavailable_when_every_translation_fails() {
+    let condensed = CondensedExecutionTrace {
+        generation: used_primary("condensedModel"),
+        check: ConditionalModelExecutionTrace {
+            generation: GenerationModelExecutionTrace {
+                primary_model: "checkModel".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    };
+    let recap = RecapExecutionTrace {
+        generation: used_primary("detailModel"),
+    };
+    let translations = [TranslationExecutionTrace {
+        generation: GenerationModelExecutionTrace {
+            primary_model: "gemini-3.5-flash-lite".into(),
+            primary_failed: true,
+            backup_model: "backupModel".into(),
+            backup_used: true,
+            backup_succeeded: false,
+            ..Default::default()
+        },
+        check: ConditionalModelExecutionTrace {
+            attempted: false,
+            generation: GenerationModelExecutionTrace {
+                primary_model: "checkModel".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    }];
+
+    assert_eq!(
+        build_rich_recap_model_info(
+            recap_locale(Locale::En),
+            Some(&condensed),
+            Some(&recap),
+            &translations
+        ),
+        "- Condensed summary: condensedModel\n\
+- Detailed summary: detailModel\n\
+- Translation model: Unavailable\n\
+- Check model: checkModel"
+    );
+}
+
+#[test]
+fn model_info_handles_an_unconfigured_check_with_and_without_translations() {
+    let condensed = CondensedExecutionTrace {
+        generation: used_primary("condensedModel"),
+        ..Default::default()
+    };
+    let recap = RecapExecutionTrace {
+        generation: used_primary("detailModel"),
+    };
+
+    // Without translation traces the list keeps its three-line format.
+    assert_eq!(
+        build_rich_recap_model_info(
+            recap_locale(Locale::En),
+            Some(&condensed),
+            Some(&recap),
+            &[]
+        ),
+        "- Condensed summary: condensedModel\n\
+- Detailed summary: detailModel\n\
+- Check model: Not configured"
+    );
+
+    // Without a check model, translation exits before generation runs: the
+    // configured translation model must not be reported as used.
+    let early_failure = [TranslationExecutionTrace {
+        generation: GenerationModelExecutionTrace {
+            primary_model: "gemini-3.5-flash-lite".into(),
+            ..Default::default()
+        },
+        check: ConditionalModelExecutionTrace {
+            attempted: true,
+            succeeded: false,
+            failure_reason: "check model is not configured".into(),
+            ..Default::default()
+        },
+    }];
+    assert_eq!(
+        build_rich_recap_model_info(
+            recap_locale(Locale::En),
+            Some(&condensed),
+            Some(&recap),
+            &early_failure
+        ),
+        "- Condensed summary: condensedModel\n\
+- Detailed summary: detailModel\n\
+- Translation model: Unavailable\n\
+- Check model: Not configured"
+    );
+}
+
+#[test]
+fn model_info_without_a_localizer_leaves_locale_keys_visible() {
+    assert_eq!(
+        build_rich_recap_model_info(RecapLocale::default(), None, None, &[]),
+        "- modules.telegram.recap.richRecap.modelInfo.condensedLine\n\
+- modules.telegram.recap.richRecap.modelInfo.detailedLine\n\
+- modules.telegram.recap.richRecap.modelInfo.checkLine"
+    );
 }

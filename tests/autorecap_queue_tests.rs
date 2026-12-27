@@ -148,6 +148,32 @@ fn schedule_uses_fixed_offset_and_exact_slot_sets() {
 }
 
 #[test]
+fn unrepresentable_offsets_use_the_utc_schedule_without_panicking() {
+    const HOUR: i64 = 3_600_000;
+    let now = START_MS + 13 * HOUR;
+    // A representable local instant can still overflow when selecting tomorrow.
+    let last_hour = chrono::DateTime::<chrono::Utc>::MAX_UTC.timestamp() - now / 1_000;
+    for offset in [
+        28_800_000_000_000,
+        -28_800_000_000_000,
+        i64::MIN,
+        i64::MAX,
+        last_hour,
+    ] {
+        for (rate, utc_hour) in [(2, 20), (3, 16), (4, 14)] {
+            assert_eq!(
+                next_auto_recap_at_ms(now, offset, rate),
+                START_MS + utc_hour * HOUR,
+                "offset {offset}, rate {rate}"
+            );
+        }
+    }
+    // At 13:00 UTC these offsets select the next local morning and evening.
+    assert_eq!(next_auto_recap_at_ms(now, 28_800, 2), START_MS + 24 * HOUR);
+    assert_eq!(next_auto_recap_at_ms(now, -18_000, 2), START_MS + 25 * HOUR);
+}
+
+#[test]
 fn schedule_treats_the_entire_target_hour_as_passed() {
     // At exactly 08:00 local the 08:00 slot is already passed, so 2/day moves
     // to 20:00 on the same local day.

@@ -5,6 +5,7 @@ use std::sync::{
 
 use anyhow::anyhow;
 use async_trait::async_trait;
+use insights_bot_telegram_rs::redis::recap_state::AccessJournal;
 use insights_bot_telegram_rs::{
     db::models::{TelegramChatAutoRecapsSubscriber, TelegramChatRecapsOptions},
     redis::{
@@ -363,6 +364,7 @@ fn automatic_generation_requires_more_than_five_physical_rows() {
 struct CountingQueueStore {
     inner: InMemoryRecapStateStore,
     zadd_calls: AtomicUsize,
+    requeue_after_pop_ms: Option<i64>,
 }
 
 impl CountingQueueStore {
@@ -370,6 +372,7 @@ impl CountingQueueStore {
         Self {
             inner,
             zadd_calls: AtomicUsize::new(0),
+            requeue_after_pop_ms: None,
         }
     }
 
@@ -384,6 +387,21 @@ impl CountingQueueStore {
 
 #[async_trait]
 impl RecapStateStore for CountingQueueStore {
+    async fn access_journal(&self, chat_id: i64) -> anyhow::Result<AccessJournal> {
+        self.inner.access_journal(chat_id).await
+    }
+
+    async fn replace_access_journal(
+        &self,
+        chat_id: i64,
+        expected: &AccessJournal,
+        journal: &AccessJournal,
+    ) -> anyhow::Result<()> {
+        self.inner
+            .replace_access_journal(chat_id, expected, journal)
+            .await
+    }
+
     async fn put_callback(&self, route: &str, payload_json: &str) -> anyhow::Result<String> {
         self.inner.put_callback(route, payload_json).await
     }
@@ -466,12 +484,56 @@ impl RecapStateStore for CountingQueueStore {
     }
 
     async fn auto_recap_zpop_due(&self, now_ms: i64) -> anyhow::Result<Option<String>> {
-        self.inner.auto_recap_zpop_due(now_ms).await
+        let popped = self.inner.auto_recap_zpop_due(now_ms).await?;
+        if let (Some(member), Some(score)) = (&popped, self.requeue_after_pop_ms) {
+            // A concurrent scheduler writes after ZPOPMIN but before the
+            // worker receives the result. Both slots share one member.
+            self.inner.auto_recap_zadd(member, score).await?;
+        }
+        Ok(popped)
     }
 
     async fn auto_recap_zrem(&self, member: &str) -> anyhow::Result<()> {
         self.inner.auto_recap_zrem(member).await
     }
+}
+
+#[tokio::test]
+async fn due_pop_preserves_the_same_member_rescheduled_before_the_pop_returns() -> anyhow::Result<()>
+{
+    use insights_bot_telegram_rs::services::autorecap_queue::{
+        enqueue_auto_recap, pop_due_auto_recap,
+    };
+
+    let mut store = CountingQueueStore::wrap(queue_store());
+    let future_ms = NOW_MS + 60_000;
+    store.requeue_after_pop_ms = Some(future_ms);
+    let member = enqueue_auto_recap(&store, CHAT_ID, NOW_MS).await?;
+
+    let due = pop_due_auto_recap(&store, NOW_MS)
+        .await?
+        .expect("old slot is due");
+    assert_eq!(due.chat_id, CHAT_ID);
+    assert_eq!(
+        store.raw_zset(keys::AUTO_RECAP_QUEUE_KEY),
+        Some(vec![(future_ms, member)]),
+        "a successful pop must not remove the replacement schedule"
+    );
+    assert_eq!(
+        store.inner.ttl_ms(keys::AUTO_RECAP_QUEUE_KEY),
+        Some(i64::MAX - NOW_MS)
+    );
+    assert!(
+        pop_due_auto_recap(&store.inner, future_ms - 1)
+            .await?
+            .is_none()
+    );
+    assert_eq!(
+        pop_due_auto_recap(&store.inner, future_ms).await?,
+        Some(due)
+    );
+    assert!(pop_due_auto_recap(&store.inner, future_ms).await?.is_none());
+    Ok(())
 }
 
 /// A chat that stays enabled but whose subscriber read never recovers within
