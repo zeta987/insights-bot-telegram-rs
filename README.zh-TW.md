@@ -4,12 +4,19 @@
 
 用 Rust 開發的 Telegram 群組回顧機器人，可隨時或定時整理群組討論。展開回顧即可檢視詳細內容。在支援訊息連結的群組中，還能從引用連回原訊息。
 
+<p align="center">
+  <img src="docs/images/demo-zh-TW.gif" width="560" alt="附正體中文字幕的 Telegram 回顧示範，展示如何展開模型資訊及切換語言">
+</p>
+
+<details>
+<summary>檢視靜態截圖</summary>
+
 <p>
   <img src="docs/images/overview-zh.png" width="48%" alt="Telegram 的 12 小時群組回顧，三個區段都已摺疊">
   <img src="docs/images/models-zh.png" width="48%" alt="展開模型資訊，檢視產生、翻譯及校對回顧所用的模型">
 </p>
 
-[觀看示範影片 · 展開區段與切換語言（28 秒，WebM）](https://github.com/zeta987/insights-bot-telegram-rs/releases/download/v0.1.0/insights-bot-v0.1.0.webm)
+</details>
 
 | 指令 | 用途 |
 | --- | --- |

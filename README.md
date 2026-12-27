@@ -4,12 +4,19 @@
 
 A Telegram bot written in Rust that recaps group chats on demand or on a schedule. Expand a recap for details. In groups that support message links, citations take you back to the original messages.
 
+<p align="center">
+  <img src="docs/images/demo-en.gif" width="560" alt="A Telegram recap with English captions showing how to expand Model info and switch languages">
+</p>
+
+<details>
+<summary>View still screenshots</summary>
+
 <p>
   <img src="docs/images/overview-en.png" width="48%" alt="A 12-hour Telegram recap with all three sections collapsed">
   <img src="docs/images/models-en.png" width="48%" alt="Model info expanded to show which models generated, translated and checked the recap">
 </p>
 
-[Watch the demo · Expand a section and switch languages (28 seconds, WebM)](https://github.com/zeta987/insights-bot-telegram-rs/releases/download/v0.1.0/insights-bot-v0.1.0.webm)
+</details>
 
 | Command | What it does |
 | --- | --- |
