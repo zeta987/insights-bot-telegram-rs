@@ -1,75 +1,11 @@
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
 
-#[allow(dead_code)]
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
-pub struct Chat {
-    pub id: i64,
-    pub title: Option<String>,
-    pub username: Option<String>,
-    pub kind: Option<String>,
-    pub created_at: Option<i64>,
-    pub updated_at: Option<i64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub enum MessageKind {
-    Text,
-    Photo,
-    Video,
-    Audio,
-    Voice,
-    Document,
-    Sticker,
-    Other,
-}
-
-impl MessageKind {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            MessageKind::Text => "text",
-            MessageKind::Photo => "photo",
-            MessageKind::Video => "video",
-            MessageKind::Audio => "audio",
-            MessageKind::Voice => "voice",
-            MessageKind::Document => "document",
-            MessageKind::Sticker => "sticker",
-            MessageKind::Other => "other",
-        }
-    }
-}
-
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
-pub struct ChatHistory {
-    pub id: i64,
-    pub chat_id: i64,
-    pub message_id: i64,
-    /// Zero when NULL (due to SQLx Any driver limitation).
-    pub from_id: i64,
-    /// Empty string when NULL (due to SQLx Any driver limitation).
-    pub from_full_name: String,
-    /// Empty string when NULL (due to SQLx Any driver limitation).
-    pub from_username: String,
-    pub kind: String,
-    /// Empty string when NULL (due to SQLx Any driver limitation).
-    pub text: String,
-    /// Empty string when NULL (due to SQLx Any driver limitation).
-    pub media_url: String,
-    pub created_at: i64,
-}
-
-/// One row of `chat_histories`, in the shape Go v1.0.0 persists and reads.
-///
-/// The Rust table is the same physical table the legacy [`ChatHistory`] reader
-/// uses; the Rich recap parity migration only added Go's columns to it. This
-/// model exposes exactly Go's column set, so the Rust-only columns (`kind`,
-/// `from_id`, `from_full_name`, `from_username`, `media_url`) are absent here.
-///
+/// A physical chat_histories row identified by Go's UUID.
 /// Rows are physical: the table carries no uniqueness over
 /// `(chat_id, message_id)`, so two rows may hold the same pair.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TelegramChatHistory {
-    pub id: i64,
+    pub id: String,
     pub chat_id: i64,
     pub chat_type: String,
     pub chat_title: String,
@@ -118,21 +54,6 @@ pub struct NewTelegramChatHistory {
     pub replied_to_chat_type: String,
     /// Unix milliseconds, taken from the Telegram message date.
     pub chatted_at: i64,
-}
-
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
-pub struct RecapConfig {
-    pub chat_id: i64,
-    pub enabled: bool,
-    pub auto_recap_enabled: bool,
-    pub last_recap_at: Option<i64>,
-    pub updated_at: Option<i64>,
-    /// Auto-recap frequency: 2, 3, or 4 times per day.
-    pub auto_recap_rates_per_day: i32,
-    /// Whether to pin auto-recap messages in the group.
-    pub pin_auto_recap_message: bool,
-    /// Message ID of the last pinned recap (for unpin-before-pin).
-    pub last_pinned_message_id: Option<i64>,
 }
 
 /// The two Telegram chat types the recap feature is offered in.
@@ -267,6 +188,10 @@ pub struct LogChatHistoriesRecap {
     pub total_token_usage: i64,
     pub recap_type: i64,
     pub model_name: String,
+    pub language: String,
+    pub first_message_id: i64,
+    pub last_message_id: i64,
+    pub reused_recap_count: i64,
     /// Unix milliseconds.
     pub created_at: i64,
     /// Unix milliseconds.
@@ -368,16 +293,4 @@ pub struct MetricOpenAiChatCompletionTokenUsage {
     pub model_name: String,
     /// Unix milliseconds.
     pub created_at: i64,
-}
-
-#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
-pub struct RecapLog {
-    pub id: String,
-    pub chat_id: i64,
-    pub prompt: Option<String>,
-    pub recap_text: Option<String>,
-    pub model: Option<String>,
-    pub prompt_tokens: Option<i32>,
-    pub completion_tokens: Option<i32>,
-    pub created_at: Option<i64>,
 }

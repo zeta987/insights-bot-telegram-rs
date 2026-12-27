@@ -8,3 +8,13 @@
 *.log
 data/
 logs/
+
+# Maintainer-local instructions and tools
+.agents/
+AGENTS.local.md
+CLAUDE.local.md
+
+# Reproducible isolated test helpers. Local bot launchers remain private.
+!/scripts/parity-test.ps1
+!/scripts/parity-container.ps1
+!/scripts/export-go-fixture.ps1

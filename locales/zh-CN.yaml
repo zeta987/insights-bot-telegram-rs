@@ -1,0 +1,230 @@
+system:
+  commands:
+    groups:
+      basic:
+        name: 基础命令
+        commands:
+          start:
+            help: 开始与 Bot 的交互
+          help:
+            help: 获取帮助
+            message: |
+              你好！👋 欢迎使用 Insights Bot！
+
+              我当前支持这些命令：
+
+              {{ .Commands }}
+          cancel:
+            help: 取消当前操作
+            alreadyCancelledAll: 已经没有正在进行的操作了
+  errors:
+    invalidCallbackAction: 抱歉，因为操作无效，此操作无法进行，请重新发起操作后再试。
+    unexpected: 发生了一些错误，请稍后再试
+
+commands:
+  groups:
+    recap:
+      name: 聊天回顾
+      commands:
+        recap:
+          help: 总结过去的聊天记录并生成回顾快报
+          groupsOnly: 只有在群组和超级群组内才可以创建聊天记录回顾哦！
+          notEnabled: 聊天记录回顾功能在当前群组尚未启用，需要在群组管理员通过 /configure_recap 命令配置功能启用后才可以创建聊天回顾哦。
+          failed: 聊天记录回顾生成失败，请稍后再试！
+          sendFailed: 聊天记录回顾发送失败，请稍后再试！
+          rateLimited: 很抱歉，您的操作触发了我们的限制机制，为了保证系统的可用性，本命令每 {{ .Interval }}最多使用一次，请您耐心等待 {{ .Wait }}后再试，感谢您的理解和支持。
+          selectHours: 请问您要为过去几个小时内的聊天创建回顾呢？
+          selectHoursForGroup: |-
+            您正在请求为群组 <b>{{ .ChatTitle }}</b> 创建聊天回顾。
+            请问您要为过去几个小时内的聊天创建回顾呢？
+          anonymousAdminInPrivateMode: 匿名管理员无法在设定为私聊回顾模式的群组内请求创建聊天记录回顾哦！如果需要创建聊天记录回顾，必须先将发送角色切换为普通用户然后再试哦。
+          neverStartedChat: |-
+            抱歉，在给您发送引导您创建聊天回顾的消息时出现了问题，这似乎是因为您<b>从未</b>和本 Bot（@{{ .Username }}） <b>发起过对话</b>导致的。
+
+            由于当前群组的聊天回顾功能已经被<b>群组创建者</b>设定为<b>私聊订阅模式</b>，Bot 需要通过私聊的方式向您发送引导您创建聊天回顾的消息，届时，您需要完成以下任一一个操作后方可继续创建聊天回顾：
+            1. <b>点击链接</b> https://t.me/{{ .Username }}?start={{ .HashKey }} 与 Bot 开始对话就能继续原先的 /recap 命令操作；
+            2. 点击 Bot 头像并且开始对话，然后在群组内重新发送 /recap 命令来创建聊天回顾。
+          blocked: |-
+            抱歉，在给您发送引导您创建聊天回顾的消息时出现了问题，这似乎是因为您已将本 Bot（@{{ .Username }}）<b>停用</b>或是添加到了<b>黑名单</b>中导致的。
+
+            由于当前群组的聊天回顾功能已经被<b>群组创建者</b>设定为<b>私聊订阅模式</b>，Bot 需要通过私聊的方式向您发送引导您创建聊天回顾的消息，届时，您需要根据下面的提示进行操作：
+            1. 将 Bot 从<b>黑名单中移除</b>；
+            2. <b>点击链接</b> https://t.me/{{ .Username }}?start={{ .HashKey }} 继续创建聊天回顾，或是在群组内重新发送 /recap 命令来创建聊天回顾。
+          generating: 正在为过去 {{ .Duration }}的聊天记录生成回顾，请稍等...
+          generatingForGroup: 正在为 <b>{{ .ChatTitle }}</b> 过去 {{ .Duration }}的聊天记录生成回顾，请稍等...
+          notEnoughMessages: 最近 {{ .Duration }}内暂时没有超过 5 条的聊天记录可以生成聊天回顾哦，要再多聊点之后再试试吗？
+          notEnoughMessagesPrivate: 最近 {{ .Duration }}内暂时没有超过 5 条的聊天记录可以生成聊天回顾哦，要再等待群内成员多聊点之后再试试吗？
+          currentChat: 当前聊天
+        configureRecap:
+          help: 配置聊天记录回顾（需要管理权限，<b>请在配置的时候尽量避免使用匿名用户身份或者其他群组的身份进行配置，可能会导致权限检查异常而配置失败。</b>）
+          groupsOnly: 只有在群组和超级群组内才可以配置聊天记录回顾功能哦！
+          instruction: 好的。请在下面点击你想配置的选项进行操作吧。
+          menu:
+            recapHeader: 🔈 聊天记录回顾
+            enabled: 开启
+            disabled: 关闭
+            deliveryHeader: 📩 聊天记录回顾投递方式
+            ratesHeader: 🛎️ 每天自动创建回顾次数
+            ratesOption: "{{ .Rates }} 次"
+            pinHeader: 🪧 置顶聊天记录回顾
+            done: ✅ 完成
+          status:
+            recapOn: 聊天记录回顾功能已开启，开启后将会自动收集群组中的聊天记录并定时发送聊天回顾快报。
+            recapOff: 聊天记录回顾功能已关闭，关闭后将不会再收集群组中的聊天记录了。
+            modePublic: 聊天记录回顾模式已切换为<b>{{ .Mode }}</b>，将会自动收集群组中的聊天记录并定时发送聊天回顾快报。
+            modePrivate: 聊天记录回顾模式已切换为<b>{{ .Mode }}</b>，将会自动收集群组中的聊天记录并定时发送聊天回顾快报给通过 /subscribe_recap 命令订阅了本群组聊天回顾的用户。
+            rates: 每天自动创建聊天回顾的频率次数已设定为 <b>{{ .Rates }}</b>，将会自动收集群组中的聊天记录并在 {{ .Times }} 发送聊天回顾快报。
+            timeSeparator: "，"
+            pinOn: 聊天记录回顾消息置顶功能已开启，自动发送到群组的聊天回顾快报将会被置顶。
+            pinOff: 聊天记录回顾消息置顶功能已关闭，自动发送的聊天回顾快报将不再被置顶。
+          errors:
+            botNotAdmin: 抱歉，此操作无法进行，现在 Bot 不是<b>群组管理员</b>，已经不会记录任何聊天记录了。如果需要配置聊天记录回顾功能，<b>请先将 Bot 设为群组管理员</b>，然后再次执行命令后再试。
+            groupsOnly: |-
+              抱歉，此操作无法进行，聊天记录回顾功能只有<b>群组</b>和<b>超级群组</b>的管理员可以配置哦！
+              请将 Bot 添加到群组中，并配置 Bot 为管理员后使用管理员权限的用户账户为 Bot 进行配置吧。
+            adminRequired: 抱歉，此操作无法进行，需要<b>管理员</b>权限才能配置聊天记录回顾功能。
+            creatorRequired: 抱歉，此操作无法进行，只有<b>群组创建者</b>角色可以配置此项设置。
+            unavailable: 暂时无法配置聊天记录回顾功能，请稍后再试！
+            applyFailed: 应用聊天记录回顾功能的配置时出现了问题，请稍后再试！
+            enableFailed: 聊天记录回顾功能开启失败，请稍后再试！
+            disableFailed: 聊天记录回顾功能关闭失败，请稍后再试！
+            modeFailed: 聊天记录回顾模式设定失败，请稍后再试！
+            ratesFailed: 每天自动创建回顾频率次数设定失败，请稍后再试！
+            pinEnableFailed: 聊天记录回顾消息置顶功能开启失败，请稍后再试！
+            pinDisableFailed: 聊天记录回顾消息置顶功能关闭失败，请稍后再试！
+        language:
+          groupsOnly: 只有在群组和超级群组内才可以切换 Bot 语言哦！
+          changed: Bot 语言已切换为 {{ .Language }}。
+          toast: 已切换为 {{ .Language }}
+          unchanged: 当前已经是 {{ .Language }}
+          notYourPanel: 这是其他管理员打开的面板，请发送 /configure_recap 打开你自己的面板。
+          adminsOnly: 只有群组管理员可以切换语言。
+          checkFailed: 暂时无法确认你的管理员身份，请稍后再试。
+          saveFailed: 语言切换失败，请稍后再试。
+        recapForwardedStart:
+          help: 使 Bot 接收在私聊中转发给 Bot 的消息，并在发送 /recap_forwarded 后开始总结
+          privateOnly: 该命令当前只能在私聊中使用哦！
+          started: 没问题，请将你需要总结的消息在 2 小时内发给我吧。发送完毕后可以通过发送 /recap_forwarded 给我来开始总结哦！
+          cancelled: 好的，已经帮你把消息清理掉了，如果需要总结转发的消息，可以再次发送 /recap_forwarded_start 开始操作。
+        recapForwarded:
+          help: 使 Bot 停止接收在私聊中转发给 Bot 的消息，对已经转发过的消息进行总结
+          privateOnly: 该命令当前只能在私聊中使用哦！
+          generating: 正在为已经接收到的聊天记录生成回顾，请稍等...
+          failed: 聊天记录回顾生成失败，请稍后再试！
+          sendFailed: 聊天记录回顾发送失败，请稍后再试！
+          notEnoughMessages: 目前收到的聊天记录不足 5 条哦，要再多发送给我一些之后再试试吗？
+          completed: 总结完成，如果你觉得不满意，可以再次发送 /recap_forwarded 重新生成哦！如果觉得满意，并且希望进行其他的总结操作，可以在开始前发送 /cancel 来清空当前已经接收到的消息，如果不进行操作，缓存的消息将会在 2 小时后被自动清理。
+          title: 转发消息
+          fallbackCondensed: 转发消息的聊天回顾
+        subscribeRecap:
+          help: 订阅当前群组的定时聊天回顾
+          groupsOnly: 只有在群组和超级群组内才可以订阅定时的聊天记录回顾哦！
+          anonymousAdmin: 匿名管理员无法订阅定时的聊天记录回顾哦！如果需要订阅定时的聊天记录回顾，必须先将发送角色切换为普通用户然后再试哦。
+          notEnabled: 聊天记录回顾功能在当前群组尚未启用，需要在群组管理员通过 /configure_recap 命令配置功能启用后才可以订阅聊天回顾哦。
+          failed: 订阅群组定时聊天回顾时出现问题，请稍后再试！
+          subscribed: 您已成功订阅群组 <b>{{ .ChatTitle }}</b> 的定时聊天回顾！
+          neverStartedChat: |-
+            抱歉，在为您订阅本群组定时聊天回顾时出现了问题，这似乎是因为您<b>从未</b>和本 Bot（@{{ .Username }}） <b>发起过对话</b>导致的。
+
+            订阅群组的聊天回顾需要 Bot 有权限通过私聊的方式向您定期发送聊天回顾，届时，您需要完成以下任一一个操作后方可完成订阅：
+            1. <b>点击链接</b> https://t.me/{{ .Username }}?start={{ .HashKey }} 与 Bot 开始对话；
+            2. 点击 Bot 头像并且开始对话，然后在群组内重新发送 /subscribe_recap 命令来订阅本群组的定时聊天回顾。
+          blocked: |-
+            抱歉，在为您订阅本群组定时聊天回顾时出现了问题，这似乎是因为您已将本 Bot（@{{ .Username }}）<b>停用</b>或是添加到了<b>黑名单</b>中导致的。
+
+            订阅群组的聊天回顾需要 Bot 有权限通过私聊的方式向您定期发送聊天回顾，届时，您需要根据下面的提示进行操作：
+            1. 将 Bot 从<b>黑名单中移除</b>；
+            2. <b>点击链接</b> https://t.me/{{ .Username }}?start={{ .HashKey }} 继续订阅本群组的定时聊天回顾操作，或是在群组内重新发送 /subscribe_recap 命令来订阅本群组的定时聊天回顾。
+        unsubscribeRecap:
+          help: 取消订阅当前群组的定时聊天回顾
+          groupsOnly: 只有在群组和超级群组内才可以取消订阅定时的聊天记录回顾哦！
+          failed: 取消订阅时出现了问题，请稍后再试！
+          unsubscribed: 您已成功取消订阅群组 <b>{{ .ChatTitle }}</b> 的定时聊天回顾！
+
+modules:
+  telegram:
+    chatMigration:
+      notification: |
+        {{.Name}} @{{.Username}} 监测到您的群组已升级为<b>超级群组</b>，群组 ID 也随之变更。现已将过去的历史记录和数据自动迁移到新的群组 ID 名下，之前的设置将会保留并继续沿用。不过由于 Telegram 官方的限制，升级前发送的消息 ID 不属于新群组，之后的聊天回顾如果仍包含这些消息，将无法链接回原消息，由此带来的不便敬请谅解。
+
+    welcome:
+      messageSuperGroup: |
+        🤗 欢迎使用 @{{.Username}}！
+
+        - 如果想要我帮忙总结本群组的聊天记录，请以<b>管理员</b>身份将我配置为本群组的管理员（可以关闭所有权限），然后在<b>非匿名和非其他身份的身份</b>下（推荐，否则容易出现权限识别错误的情况）发送 /configure_recap@{{.Username}} 来开始配置本群组的聊天回顾功能。
+
+        - 如果你在授权 Bot 管理员之后希望 Bot 将已经记录的消息全数移除，可以通过撤销 Bot 的管理员权限来触发 Bot 的历史数据自动清理（如果该部分代码未经其他 Bot 实例维护者修改的话）。
+
+        如果还有疑问的话可以通过
+
+        1. 执行帮助命令 /help@{{.Username}} 来查看支持的命令；
+        2. 前往 Bot 所在的<a href="https://github.com/nekomeowww/insights-bot">开源仓库</a>提交 Issue 问询开发者。
+
+        祝你使用愉快！
+      messageNormalGroup: |
+        🤗 欢迎使用 @{{.Username}}！
+
+        - 如果想要我帮忙总结本群组的聊天记录，请以<b>管理员</b>身份将我配置为本群组的管理员（可以关闭所有权限），然后在<b>非匿名和非其他身份的身份</b>下（推荐，否则容易出现权限识别错误的情况）发送 /configure_recap@{{.Username}} 来开始配置本群组的聊天回顾功能。
+
+        - 如果你在授权 Bot 管理员之后希望 Bot 将已经记录的消息全数移除，可以通过撤销 Bot 的管理员权限来触发 Bot 的历史数据自动清理（如果该部分代码未经其他 Bot 实例维护者修改的话）。
+
+        ⚠️ 警告：你的群组尚未是超级群组（supergroup）。<b>普通群组的消息链接引用功能无法正常工作。</b>
+
+        如果你希望使用消息链接引用功能，请通过下面任意操作使其正常运作：
+
+        - 短时间内将群组开放为公共群组并快速还原回私有群组；
+        - 通过其他操作将本群组升级为超级群组；
+
+        如果还有疑问的话可以通过
+
+        1. 执行帮助命令 /help@{{.Username}} 来查看支持的命令；
+        2. 前往 Bot 所在的<a href="https://github.com/nekomeowww/insights-bot">开源仓库</a>提交 Issue 问询开发者。
+
+        祝你使用愉快！
+
+    recap:
+      unsubscribeButton: 取消订阅
+      languageSwitch:
+        unavailable: 暂时无法获取该语言版本的聊天回顾。
+        failed: 切换聊天回顾语言失败，请稍后再试。
+      hourCount:
+        singular: "{{ .Count }} 小时"
+        plural: "{{ .Count }} 小时"
+      minuteCount:
+        singular: "{{ .Count }} 分钟"
+        plural: "{{ .Count }} 分钟"
+      fallbackCondensed: 过去 {{ .Duration }}的群组聊天回顾
+      sendModes:
+        publicly: 公开
+        privateSubscriptions: 私聊
+        unknownMode: 其他
+      richRecap:
+        headingUntitled: 聊天回顾
+        heading: "【{{ .Title }}】聊天回顾"
+        automatic: 自动生成
+        automaticWithHours: "自动生成 **{{ .Hours }} 小时**总结"
+        requestedBy: "由用户 {{ .Initiator }} 发起"
+        requestedByWithHours: "用户 {{ .Initiator }} 发起 **{{ .Hours }} 小时**总结"
+        unknownUser: 未知用户
+        subscriptionNotice: "这是你订阅的 **{{ .ChatTitle }}** 群组定时聊天回顾。"
+        generalGroupNotice: 普通群组来源暂时不显示原消息引用；升级为超级群组后即可创建链接。
+        folds:
+          condensed: 浓缩总结
+          detailed: 详细总结
+          modelInfo: 模型信息
+        modelInfo:
+          condensedLine: "浓缩总结：{{ .Model }}"
+          detailedLine: "详细总结：{{ .Model }}"
+          translationLine: "翻译模型：{{ .Model }}"
+          checkLine: "校对模型：{{ .Model }}"
+          unavailable: 信息不可用
+          notConfigured: 未设置
+          separator: "、"
+        reuse:
+          line: "沿用回顾：{{ .Count }} 份（最近一份涵盖到{{ .Age }}），{{ .Summarized }}"
+          summarized: "另摘要 {{ .Count }} 条消息"
+          nothingToSummarize: 没有其他消息需要摘要
+          justNow: 刚刚
+          minutesAgo: " {{ .Minutes }} 分钟前"
+          hoursAgo: " {{ .Hours }} 小时前"
+          hoursMinutesAgo: " {{ .Hours }} 小时 {{ .Minutes }} 分前"

@@ -1,27 +1,31 @@
-//! Go v1.0.0 automatic Rich recap orchestration.
+//! Go 91184ab automatic Rich recap orchestration.
 
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeSet, HashSet},
+    future::Future,
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use chrono::{Duration as ChronoDuration, Utc};
-use teloxide::{prelude::*, types::ChatFullInfo};
-use tokio::sync::watch;
-use tokio::task::JoinHandle;
+use teloxide::{
+    prelude::*,
+    types::{ChatFullInfo, UserId},
+};
+use tokio::sync::{oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout};
 use tracing::{error, info, warn};
-use uuid::Uuid;
 
 use crate::{
     bot::{
+        access::RecapAccess,
         context::AppContext,
-        handlers::{
-            recap_manual::build_vote_keyboard, recap_subscription::build_subscriber_vote_keyboard,
-        },
+        handlers::recap_subscription::{Membership, build_subscriber_keyboard, membership},
     },
     db::{
-        Database, chat_history, feature_flags,
-        feedback::{self, ReactionTable},
+        Database, feature_flags,
         models::{
             CHAT_TYPE_GROUP, CHAT_TYPE_SUPERGROUP, TelegramChatAutoRecapsSubscriber,
             TelegramChatRecapsOptions,
@@ -30,10 +34,11 @@ use crate::{
     },
     redis::recap_state::RecapStateStore,
     services::{
-        autorecap_delivery::{AutoRecapDeliveryTarget, deliver_auto_recap_targets},
+        autorecap_delivery::{AutoRecapDeliveryTarget, deliver_auto_recap_target},
         autorecap_queue::{
             AUTO_RECAP_POLL_INTERVAL, auto_recap_window_hours, effective_auto_recap_rate,
-            enqueue_auto_recap, next_auto_recap_at_ms, pop_due_auto_recap,
+            encode_auto_recap_member, enqueue_auto_recap, next_auto_recap_at_ms,
+            pop_due_auto_recap,
         },
         rate_limit::GoRateLimiter,
         recap_delivery::{BeforeSendHook, TelegramRecapSender},
@@ -47,6 +52,8 @@ use crate::{
 
 const STATE_READ_ATTEMPTS: usize = 10;
 const AUTO_RECAP_QUEUE_TIMEOUT: Duration = Duration::from_secs(60);
+const CAPSULE_RETRY_DELAY_MS: i64 = 60_000;
+const SCHEDULE_REPAIR_DELAY: Duration = Duration::from_secs(60);
 
 /// Startup operations kept behind a seam so Go's two-pass ordering remains
 /// observable: every options row is loaded before the first queue write.
@@ -228,9 +235,8 @@ pub const fn has_enough_auto_recap_histories(history_count: usize) -> bool {
 /// Go logs `BuryUtil` failures and, for the configure toggle-enable and
 /// rate-change callsites, propagates the failure into that stage's
 /// `ExceptionError` edit (ADR 0001 decision 2). The worker's requeue and
-/// startup seeding keep Go's log-and-continue handling by discarding the
-/// returned `Err`; this function still logs every failure so those callers
-/// need no additional logging of their own.
+/// startup seeding keep Go's log-and-continue handling. The poller checks
+/// for missing schedules at idle if a worker's write fails.
 pub async fn queue_next_auto_recap(
     state: &(impl RecapStateStore + ?Sized),
     chat_id: i64,
@@ -283,8 +289,19 @@ pub async fn prepare_auto_recap<R>(
 where
     R: AutoRecapStateReader + ?Sized,
 {
-    let mut read = read_auto_recap_state(reader, chat_id).await;
+    let read = read_auto_recap_state(reader, chat_id).await;
+    prepare_from_state(read, state, chat_id, timezone_shift_seconds, now_utc_ms)
+        .await
+        .map(|(preparation, _)| preparation)
+}
 
+async fn prepare_from_state(
+    mut read: AutoRecapReadState,
+    state: &(impl RecapStateStore + ?Sized),
+    chat_id: i64,
+    timezone_shift_seconds: i64,
+    now_utc_ms: i64,
+) -> Result<(AutoRecapPreparation, bool)> {
     if read.read_error_count > 0 {
         let options = read.options.as_mut().ok_or_else(|| {
             anyhow!("automatic recap state reads were exhausted and no usable options remained")
@@ -303,32 +320,34 @@ where
     }
 
     if !read.enabled {
-        return Ok(AutoRecapPreparation::Disabled);
+        return Ok((AutoRecapPreparation::Disabled, false));
     }
 
     let mut options = read
         .options
         .ok_or_else(|| anyhow!("automatic recap is enabled but its options row is unavailable"))?;
     normalize_options_rate(&mut options);
-    // Log-and-continue: matches Go's worker requeue, which never inspects the
-    // queue write outcome before proceeding to generation.
-    let _ = queue_next_auto_recap(
+    // Keep this delivery independent from the next slot. Only the poller
+    // needs to know whether to check for a missing schedule at idle.
+    let repair_needed = queue_next_auto_recap(
         state,
         chat_id,
         options.auto_recap_rates_per_day,
         timezone_shift_seconds,
         now_utc_ms,
     )
-    .await;
+    .await
+    .is_err();
 
-    if options.auto_recap_send_mode == 1 && read.subscribers.is_empty() {
-        return Ok(AutoRecapPreparation::PrivateWithoutSubscribers { options });
-    }
-
-    Ok(AutoRecapPreparation::Generate {
-        options,
-        subscribers: read.subscribers,
-    })
+    let preparation = if options.auto_recap_send_mode == 1 && read.subscribers.is_empty() {
+        AutoRecapPreparation::PrivateWithoutSubscribers { options }
+    } else {
+        AutoRecapPreparation::Generate {
+            options,
+            subscribers: read.subscribers,
+        }
+    };
+    Ok((preparation, repair_needed))
 }
 
 fn normalize_options_rate(options: &mut TelegramChatRecapsOptions) {
@@ -353,7 +372,7 @@ pub async fn spawn_autorecap(ctx: Arc<AppContext>) {
         let test_ctx = ctx.clone();
         let test_state = state.clone();
         let test_chat_id = ctx.config.auto_recap_test.chat_id;
-        tokio::spawn(async move {
+        let _completion = ctx.jobs.spawn(async move {
             if let Err(source) = handle_auto_recap_capsule(test_ctx, test_state, test_chat_id).await
             {
                 error!(
@@ -367,12 +386,16 @@ pub async fn spawn_autorecap(ctx: Arc<AppContext>) {
 
     let shutdown = ctx.shutdown_rx.clone();
     let loop_ctx = ctx.clone();
-    tokio::spawn(async move {
-        run_autorecap_poll_loop(loop_ctx, state, shutdown).await;
-    });
-    // Matches Go's digger `OnStart` hook, which flips `started` right after
-    // the polling goroutine is kicked off, not after it first ticks.
-    ctx.lifecycle.mark_poller_started();
+    if ctx
+        .jobs
+        .spawn(async move {
+            run_autorecap_poll_loop(loop_ctx, state, shutdown).await;
+        })
+        .is_some()
+    {
+        // Go marks the digger started as soon as the polling task is armed.
+        ctx.lifecycle.mark_poller_started();
+    }
 }
 
 /// Poll the automatic-recap queue on Go's one-second cadence until told to
@@ -391,15 +414,26 @@ pub async fn run_autorecap_poll_loop(
     let first_tick = Instant::now() + AUTO_RECAP_POLL_INTERVAL;
     let mut ticker = interval_at(first_tick, AUTO_RECAP_POLL_INTERVAL);
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    loop {
+    // Redis can remove a due slot and lose the reply, which hides its chat.
+    // Seeding at startup also skips a chat whose records could not be read.
+    // Look for enabled chats without a slot once this moment has passed.
+    let mut repair_at = Some(Instant::now());
+    while !*shutdown.borrow() {
         tokio::select! {
+            biased;
+            changed = shutdown.changed() => {
+                if changed.is_err() || *shutdown.borrow() {
+                    info!("automatic recap poller stopping on shutdown signal");
+                    break;
+                }
+            }
             _ = ticker.tick() => {
                 let now_ms = Utc::now().timestamp_millis();
                 match pop_due_auto_recap(state.as_ref(), now_ms).await {
                     Ok(Some(capsule)) => {
-                        if let Err(source) =
-                            handle_auto_recap_capsule(ctx.clone(), state.clone(), capsule.chat_id).await
-                        {
+                        if let Err(source) = dispatch_capsule(
+                            ctx.clone(), state.clone(), capsule.chat_id, &mut repair_at,
+                        ).await {
                             error!(
                                 chat_id = capsule.chat_id,
                                 error = %source,
@@ -407,14 +441,15 @@ pub async fn run_autorecap_poll_loop(
                             );
                         }
                     }
+                    Ok(None) if repair_at.is_some_and(|at| at <= Instant::now()) => {
+                        let complete = restore_missing_schedules(&ctx).await;
+                        repair_at = (!complete).then(|| Instant::now() + SCHEDULE_REPAIR_DELAY);
+                    }
                     Ok(None) => {}
-                    Err(source) => error!(error = %source, "automatic recap queue poll failed"),
-                }
-            }
-            changed = shutdown.changed() => {
-                if changed.is_err() || *shutdown.borrow() {
-                    info!("automatic recap poller stopping on shutdown signal");
-                    break;
+                    Err(source) => {
+                        repair_at = Some(Instant::now());
+                        error!(error = %source, "automatic recap queue poll failed");
+                    }
                 }
             }
         }
@@ -442,28 +477,115 @@ impl AutoRecapStartupSeeder for DatabaseAutoRecapStartupSeeder<'_> {
     }
 
     async fn find_or_create_rate(&self, chat_id: i64) -> Result<i64> {
+        // Membership can change after enumeration. Keep cleanup excluded
+        // from the final flag check through the insert of default options.
+        let access = self.ctx.access.begin(&self.ctx.db, chat_id).await?;
+        let _guard = access.read().await?;
         Ok(recap_options::find_one_or_create(&self.ctx.db, chat_id)
             .await?
             .auto_recap_rates_per_day)
     }
 
     async fn queue_chat(&self, chat_id: i64, rates_per_day: i64) {
-        // Log-and-continue: matches Go's startup seeding, which never
-        // inspects the queue write outcome for the remaining seeded chats.
-        let _ = queue_next_auto_recap(
-            self.state,
-            chat_id,
-            rates_per_day,
-            self.ctx.config.timezone_shift_seconds,
-            Utc::now().timestamp_millis(),
-        )
-        .await;
+        // Unlike Go, the listener can accept settings changes between passes.
+        // Exclude those writers from the final check through the queue write.
+        let guard = self.ctx.access.read_state(chat_id).await;
+        if guard.is_blocked() {
+            return;
+        }
+        match self.ctx.db.recap_enabled(chat_id).await {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(_) => {
+                error!(chat_id, "failed to recheck automatic recap enablement");
+                return;
+            }
+        }
+        let rate = match recap_options::find_one(&self.ctx.db, chat_id).await {
+            Ok(Some(options)) => options.auto_recap_rates_per_day,
+            Ok(None) => return,
+            Err(_) => {
+                error!(chat_id, "failed to recheck automatic recap rate");
+                return;
+            }
+        };
+        let shift = self.ctx.config.timezone_shift_seconds;
+        let now = Utc::now().timestamp_millis();
+        if rate != rates_per_day {
+            // The settings writer may already have scheduled the new rate.
+            // Fill a missing slot without advancing an existing deadline.
+            let due = next_auto_recap_at_ms(now, shift, i32::try_from(rate).unwrap_or(4));
+            if let Err(source) = enqueue_if_missing(self.state, chat_id, due).await {
+                error!(chat_id, error = %source, "failed to seed updated automatic recap rate");
+            }
+            return;
+        }
+        // Unchanged startup schedules still rescore old Go queue entries.
+        let _ = queue_next_auto_recap(self.state, chat_id, rate, shift, now).await;
     }
+}
+
+/// A capsule that came due while the bot was banned was discarded, and one for
+/// an upgraded group names its old ID. Restore the next slot when the bot
+/// returns or the upgrade completes. The caller holds the chat's guard.
+pub(crate) async fn resume_schedule(ctx: &AppContext, chat_id: i64) -> Result<()> {
+    let Some(state) = ctx.recap_state.as_deref() else {
+        return Ok(());
+    };
+    if !ctx.db.recap_enabled(chat_id).await? {
+        return Ok(());
+    }
+    // As on a due capsule, a missing row means the default daily rate.
+    let rate = recap_options::find_one(&ctx.db, chat_id)
+        .await?
+        .map_or(4, |options| options.auto_recap_rates_per_day);
+    let due = next_auto_recap_at_ms(
+        Utc::now().timestamp_millis(),
+        ctx.config.timezone_shift_seconds,
+        i32::try_from(rate).unwrap_or(4),
+    );
+    enqueue_if_missing(state, chat_id, due).await
+}
+
+/// Give every enabled chat without a slot its next one. Existing slots and
+/// pending retries keep their times. Reports whether all chats were checked.
+async fn restore_missing_schedules(ctx: &AppContext) -> bool {
+    let chats = match feature_flags::list_recap_enabled_groups(&ctx.db).await {
+        Ok(chats) => chats,
+        Err(_) => {
+            error!("failed to list chats while checking automatic recap schedules");
+            return false;
+        }
+    };
+    let mut complete = true;
+    for chat in chats {
+        let guard = ctx.access.read_state(chat.chat_id).await;
+        if guard.is_blocked() {
+            // An unread record needs another look. A revocation does not.
+            complete &= !guard.restore_failed;
+            continue;
+        }
+        if let Err(source) = resume_schedule(ctx, chat.chat_id).await {
+            error!(chat_id = chat.chat_id, error = %source, "failed to restore an automatic recap");
+            complete = false;
+        }
+    }
+    complete
+}
+
+async fn enqueue_if_missing(state: &dyn RecapStateStore, chat_id: i64, due_ms: i64) -> Result<()> {
+    let member = encode_auto_recap_member(chat_id);
+    timeout(
+        AUTO_RECAP_QUEUE_TIMEOUT,
+        state.auto_recap_zadd_nx(&member, due_ms),
+    )
+    .await
+    .map_err(|_| anyhow!("automatic recap enqueue timed out"))?
 }
 
 /// Everything one dispatched capsule produced: the resolved
 /// [`AutoRecapPreparation`] and, for the `Generate` branch, the spawned
-/// generation task's `JoinHandle`.
+/// generation task's completion receiver. The job set retains the task.
 ///
 /// `#[doc(hidden)]`: not a supported public API. It exists only so this
 /// crate's integration tests can observe which branch a capsule took and
@@ -474,7 +596,34 @@ impl AutoRecapStartupSeeder for DatabaseAutoRecapStartupSeeder<'_> {
 #[derive(Debug)]
 pub struct AutoRecapCapsuleDispatch {
     pub preparation: AutoRecapPreparation,
-    pub generation: Option<JoinHandle<()>>,
+    pub generation: Option<oneshot::Receiver<()>>,
+}
+
+async fn prepare_popped_capsule(
+    ctx: &AppContext,
+    state: &dyn RecapStateStore,
+    chat_id: i64,
+) -> Result<(RecapAccess, AutoRecapPreparation, bool)> {
+    let access = ctx.access.begin(&ctx.db, chat_id).await?;
+    let _guard = access.read().await?;
+    let mut read = read_auto_recap_state(&ctx.db, chat_id).await;
+    if read.read_error_count > 0 && (!read.enabled || read.options.is_none()) {
+        return Err(anyhow!("automatic recap access or options unavailable"));
+    }
+    // The enable action does not persist options. Only a confirmed missing
+    // row may be initialized, while settings and removal are excluded.
+    if read.enabled && read.options.is_none() {
+        read.options = Some(recap_options::find_one_or_create(&ctx.db, chat_id).await?);
+    }
+    let (preparation, repair_needed) = prepare_from_state(
+        read,
+        state,
+        chat_id,
+        ctx.config.timezone_shift_seconds,
+        Utc::now().timestamp_millis(),
+    )
+    .await?;
+    Ok((access, preparation, repair_needed))
 }
 
 /// Dispatch on one popped capsule's [`AutoRecapPreparation`], matching Go's
@@ -482,26 +631,52 @@ pub struct AutoRecapCapsuleDispatch {
 ///
 /// `#[doc(hidden)]`: kept `pub` only so integration tests outside this crate
 /// can drive it directly and await the `Generate` branch's spawned task via
-/// [`AutoRecapCapsuleDispatch::generation`] (ADR 0001 decision 10). This
-/// changes no production behavior: `run_autorecap_poll_loop`, the only
-/// production caller, only ever inspects the `Err` case, so returning a
-/// richer `Ok` payload is invisible to it, and the `Generate` arm still
-/// spawns fire-and-forget exactly as before — dropping a `JoinHandle`
-/// neither cancels nor blocks on its task.
+/// [`AutoRecapCapsuleDispatch::generation`]. Dropping the receiver lets
+/// the poller continue without detaching the task from shutdown.
 #[doc(hidden)]
 pub async fn handle_auto_recap_capsule(
     ctx: Arc<AppContext>,
     state: Arc<dyn RecapStateStore>,
     chat_id: i64,
 ) -> Result<AutoRecapCapsuleDispatch> {
-    let preparation = prepare_auto_recap(
-        &ctx.db,
-        state.as_ref(),
-        chat_id,
-        ctx.config.timezone_shift_seconds,
-        Utc::now().timestamp_millis(),
-    )
-    .await?;
+    dispatch_capsule(ctx, state, chat_id, &mut None).await
+}
+
+async fn dispatch_capsule(
+    ctx: Arc<AppContext>,
+    state: Arc<dyn RecapStateStore>,
+    chat_id: i64,
+    repair_at: &mut Option<Instant>,
+) -> Result<AutoRecapCapsuleDispatch> {
+    let ready = prepare_popped_capsule(&ctx, state.as_ref(), chat_id).await;
+    let (access, preparation, repair_needed) = match ready {
+        Ok(ready) => ready,
+        Err(source) => {
+            // A failed lookup permits another check, never a delivery. Hold
+            // the same lock as configuration changes through the NX write.
+            let guard = ctx.access.read_state(chat_id).await;
+            if guard.delivery_revoked() {
+                return Err(source);
+            }
+            if matches!(ctx.db.recap_enabled(chat_id).await, Ok(false)) {
+                return Ok(AutoRecapCapsuleDispatch {
+                    preparation: AutoRecapPreparation::Disabled,
+                    generation: None,
+                });
+            }
+            let retry_at = Utc::now().timestamp_millis() + CAPSULE_RETRY_DELAY_MS;
+            if let Err(error) = enqueue_if_missing(state.as_ref(), chat_id, retry_at).await {
+                repair_at.get_or_insert_with(Instant::now);
+                return Err(error);
+            }
+            return Err(source);
+        }
+    };
+    if repair_needed {
+        // Respect the backoff of a previous incomplete scan. NX preserves
+        // newer settings and any write that succeeded but lost its reply.
+        repair_at.get_or_insert_with(Instant::now);
+    }
 
     let generation = match &preparation {
         AutoRecapPreparation::Disabled => {
@@ -521,9 +696,11 @@ pub async fn handle_auto_recap_capsule(
         } => {
             let options = options.clone();
             let subscribers = subscribers.clone();
-            Some(tokio::spawn(async move {
+            let job_ctx = ctx.clone();
+            ctx.jobs.spawn(async move {
                 if let Err(source) =
-                    generate_and_deliver_auto_recap(ctx, state, chat_id, options, subscribers).await
+                    generate_with_access(job_ctx, state, chat_id, options, subscribers, access)
+                        .await
                 {
                     error!(
                         chat_id,
@@ -531,7 +708,7 @@ pub async fn handle_auto_recap_capsule(
                         "automatic recap generation failed"
                     );
                 }
-            }))
+            })
         }
     };
 
@@ -547,9 +724,7 @@ pub async fn handle_auto_recap_capsule(
 /// `#[doc(hidden)]`: not a supported public API. It is `pub` only as a test
 /// seam (ADR 0001 decision 10) so integration tests can exercise this whole
 /// pipeline directly — including the "not enough histories" short-circuit —
-/// without going through the queue and without sleeping or polling. The only
-/// production caller remains the `Generate` arm of
-/// [`handle_auto_recap_capsule`], unchanged.
+/// without going through the queue and without sleeping or polling.
 #[doc(hidden)]
 pub async fn generate_and_deliver_auto_recap(
     ctx: Arc<AppContext>,
@@ -558,13 +733,44 @@ pub async fn generate_and_deliver_auto_recap(
     options: TelegramChatRecapsOptions,
     subscribers: Vec<TelegramChatAutoRecapsSubscriber>,
 ) -> Result<()> {
+    let access = ctx.access.begin(&ctx.db, chat_id).await?;
+    generate_with_access(ctx, state, chat_id, options, subscribers, access).await
+}
+
+async fn generate_with_access(
+    ctx: Arc<AppContext>,
+    state: Arc<dyn RecapStateStore>,
+    chat_id: i64,
+    options: TelegramChatRecapsOptions,
+    mut subscribers: Vec<TelegramChatAutoRecapsSubscriber>,
+    access: RecapAccess,
+) -> Result<()> {
     let bot = ctx.config.telegram.bot();
     let chat = bot.get_chat(ChatId(chat_id)).await?;
     let chat_type = telegram_chat_type(&chat);
     let hours =
         auto_recap_window_hours(i32::try_from(options.auto_recap_rates_per_day).unwrap_or(4));
-    let histories =
-        chat_history::find_by_time_before(&ctx.db, chat_id, ChronoDuration::hours(hours)).await?;
+    let mut window = {
+        let guard = access.read().await?;
+        access
+            .window(
+                &guard,
+                ChronoDuration::hours(hours),
+                ctx.recap_state.as_deref(),
+                false,
+            )
+            .await?
+    };
+    crate::services::message_verify::verify_window(
+        ctx.verifier.as_deref(),
+        chat_id,
+        chat_type,
+        &mut window,
+        Duration::from_secs(30),
+    )
+    .await;
+    drop(access.read().await?);
+    let histories = &window.histories;
     if !has_enough_auto_recap_histories(histories.len()) {
         warn!(
             chat_id,
@@ -578,30 +784,32 @@ pub async fn generate_and_deliver_auto_recap(
         .map(|history| history.chat_title.clone())
         .unwrap_or_default();
 
+    let locale = ctx.group_locale(chat_id).await;
     let generation =
-        RecapGenerationService::new(ctx.db.clone(), ctx.openai.clone(), &ctx.config.recap_openai)?;
+        RecapGenerationService::new(ctx.db.clone(), ctx.openai.clone(), &ctx.config.recap_openai)?
+            .with_locale(locale)
+            .with_access(access.clone());
     let detailed = generation
-        .summarize_group_histories(chat_id, chat_type, &histories)
+        .summarize_group_histories(chat_id, chat_type, &window)
         .await?;
-    let log_id = Uuid::parse_str(&detailed.log_id)?;
-    let counts =
-        feedback::counts(&ctx.db, ReactionTable::ChatHistoriesRecaps, chat_id, log_id).await?;
-    let public_keyboard =
-        build_vote_keyboard(state.as_ref(), chat_id, &detailed.log_id, counts).await?;
     if detailed.summaries.is_empty() {
         warn!(chat_id, "automatic recap detailed summaries are empty");
         return Ok(());
     }
 
     let (condensed_summary, condensed_trace) =
-        match generation.generate_condensed(chat_id, &histories).await {
+        match generation.generate_condensed(chat_id, histories).await {
             Ok(result) if !result.content.trim().is_empty() => {
                 (result.content.trim().to_owned(), result.trace)
             }
             Ok(result) => (
                 fallback_condensed_summary(
                     &detailed.summaries,
-                    &format!("過去 {hours} 小時的群組聊天回顧"),
+                    &ctx.i18n.t(
+                        locale,
+                        "modules.telegram.recap.fallbackCondensed",
+                        &[("Duration", &ctx.i18n.hours(locale, hours))],
+                    ),
                 ),
                 result.trace,
             ),
@@ -614,55 +822,108 @@ pub async fn generate_and_deliver_auto_recap(
                 (
                     fallback_condensed_summary(
                         &detailed.summaries,
-                        &format!("過去 {hours} 小時的群組聊天回顧"),
+                        &ctx.i18n.t(
+                            locale,
+                            "modules.telegram.recap.fallbackCondensed",
+                            &[("Duration", &ctx.i18n.hours(locale, hours))],
+                        ),
                     ),
                     source.trace,
                 )
             }
         };
 
-    let build_parts = |subscription_chat_title: &str| {
-        let visible = build_rich_recap_summary(&RichRecapSummaryConfig {
-            title: &chat_title,
-            hours,
-            automatic: true,
-            initiator_name: "",
-            initiator_user_id: 0,
-            condensed_summary: &condensed_summary,
-            general_group_notice: chat.is_group(),
-            subscription_chat_title,
-            condensed_trace: Some(&condensed_trace),
-            recap_trace: Some(&detailed.trace),
-        });
-        compose_rich_recap_messages(&visible, &detailed.summaries)
+    let template = RichRecapSummaryConfig {
+        locale: crate::services::rich_recap::RecapLocale::new(&ctx.i18n, locale),
+        title: &chat_title,
+        hours,
+        automatic: true,
+        initiator_name: "",
+        initiator_user_id: 0,
+        condensed_summary: &condensed_summary,
+        general_group_notice: chat.is_group(),
+        condensed_trace: Some(&condensed_trace),
+        recap_trace: Some(&detailed.trace),
+        ..Default::default()
     };
 
-    let public_parts = if options.auto_recap_send_mode == 0 {
-        build_parts("")
+    // Both snapshots must permit delivery. Match the physical subscription
+    // UUID too: a fresh subscription cannot inherit an in-flight recap.
+    let current = {
+        let _guard = access.read().await?;
+        let current = recap_options::find_one(&ctx.db, chat_id)
+            .await?
+            .ok_or_else(|| anyhow!("automatic recap options were removed"))?;
+        let refreshed = subscribers::list(&ctx.db, chat_id)
+            .await
+            .unwrap_or_else(|_| {
+                warn!(chat_id, "skipping unconfirmed private recaps");
+                Vec::new()
+            });
+        let active = refreshed
+            .iter()
+            .map(|row| (row.user_id, row.id.as_str()))
+            .collect::<HashSet<_>>();
+        subscribers.retain(|row| active.contains(&(row.user_id, row.id.as_str())));
+        current
+    };
+    let send_mode = if current.auto_recap_send_mode == 0 {
+        options.auto_recap_send_mode
+    } else {
+        current.auto_recap_send_mode
+    };
+    let public_parts = if send_mode == 0 {
+        match generation
+            .prepare_public(chat_id, chat_type, &ctx.i18n, &template, &detailed)
+            .await
+        {
+            Ok(parts) => parts,
+            Err(_) => {
+                // Public delivery may have been disabled while translations
+                // were running. Each subscriber still has an independent lease.
+                warn!(chat_id, "public recap access changed before delivery");
+                Vec::new()
+            }
+        }
     } else {
         Vec::new()
     };
     let subscriber_parts = if subscribers.is_empty() {
         Vec::new()
     } else {
-        build_parts(&chat_title)
+        let visible = build_rich_recap_summary(&RichRecapSummaryConfig {
+            subscription_chat_title: &chat_title,
+            ..template
+        });
+        compose_rich_recap_messages(&visible, &detailed.summaries)
     };
     let subscriber_ids = subscribers
         .iter()
         .map(|subscriber| subscriber.user_id)
         .collect::<Vec<_>>();
-    let targets = build_auto_recap_targets(chat_id, options.auto_recap_send_mode, &subscriber_ids);
+    let targets = build_auto_recap_targets(chat_id, send_mode, &subscriber_ids);
 
-    let mut delivery_targets = Vec::with_capacity(targets.len());
+    let limiter = Arc::new(GoRateLimiter::per_second(5));
+    let before_send: BeforeSendHook = Arc::new(move || {
+        let limiter = limiter.clone();
+        Box::pin(async move { limiter.take().await })
+    });
+    let mut subscriber_rows = subscribers.iter();
     for target in targets {
-        let (parts, keyboard) = if target.is_private_subscriber {
-            let keyboard = match build_subscriber_vote_keyboard(
+        let (parts, keyboard, subscriber) = if target.is_private_subscriber {
+            let row = subscriber_rows
+                .next()
+                .ok_or_else(|| anyhow!("automatic recap target has no subscription row"))?;
+            if !confirm_subscriber(&ctx, &bot, chat_id, row).await {
+                continue;
+            }
+            let keyboard = match build_subscriber_keyboard(
                 state.as_ref(),
                 chat_id,
                 &chat_title,
                 target.chat_id,
-                &detailed.log_id,
-                counts,
+                &ctx.i18n,
+                locale,
             )
             .await
             {
@@ -677,9 +938,9 @@ pub async fn generate_and_deliver_auto_recap(
                     continue;
                 }
             };
-            (subscriber_parts.clone(), keyboard)
+            (subscriber_parts.clone(), Some(keyboard), Some(row))
         } else {
-            (public_parts.clone(), public_keyboard.clone())
+            (public_parts.clone(), None, None)
         };
         if parts.is_empty() {
             error!(
@@ -689,22 +950,71 @@ pub async fn generate_and_deliver_auto_recap(
             );
             continue;
         }
-        delivery_targets.push(AutoRecapDeliveryTarget {
+        let delivery_target = AutoRecapDeliveryTarget {
             chat_id: target.chat_id,
             parts,
-            keyboard: Some(keyboard),
-            pin_first: options.pin_auto_recap_message && !target.is_private_subscriber,
-        });
+            keyboard,
+            pin_first: options.pin_auto_recap_message
+                && current.pin_auto_recap_message
+                && !target.is_private_subscriber,
+        };
+        let sender = TelegramRecapSender::new(ctx.raw_telegram_http.clone(), &ctx.config.telegram)
+            .with_auto_access(access.clone(), subscriber);
+        deliver_auto_recap_target(
+            &ctx.db,
+            &sender,
+            &bot,
+            delivery_target,
+            Some(before_send.clone()),
+            Some((&access, subscriber.map(|row| row.id.as_str()))),
+        )
+        .await;
     }
-
-    let limiter = Arc::new(GoRateLimiter::per_second(5));
-    let before_send: BeforeSendHook = Arc::new(move || {
-        let limiter = limiter.clone();
-        Box::pin(async move { limiter.take().await })
-    });
-    let sender = TelegramRecapSender::new(ctx.raw_telegram_http.clone(), &ctx.config.telegram);
-    deliver_auto_recap_targets(&ctx.db, &sender, &bot, delivery_targets, Some(before_send)).await;
     Ok(())
+}
+
+/// Telegram may omit the message about someone leaving a large group. Ask
+/// before each private delivery, and end the subscription of a former member.
+async fn confirm_subscriber(
+    ctx: &AppContext,
+    bot: &Bot,
+    chat_id: i64,
+    row: &TelegramChatAutoRecapsSubscriber,
+) -> bool {
+    let target_chat_id = row.user_id;
+    let Ok(user) = u64::try_from(row.user_id).map(UserId) else {
+        return false;
+    };
+    let mut answer = membership(bot, chat_id, user).await;
+    if answer == Membership::Absent {
+        // Ask again while no subscription can be accepted. Someone who has
+        // just come back must not lose the one they still rely on.
+        let mut guard = ctx.access.write(chat_id).await;
+        answer = membership(bot, chat_id, user).await;
+        if answer == Membership::Absent {
+            guard.departed(row.user_id);
+            let id = BTreeSet::from([row.id.clone()]);
+            match subscribers::revoke(&ctx.db, chat_id, row.user_id, None, Some(&id)).await {
+                Ok(()) => info!(
+                    chat_id,
+                    target_chat_id, "ended a former member's subscription"
+                ),
+                Err(source) => error!(
+                    chat_id,
+                    target_chat_id,
+                    error = %source,
+                    "failed to end a former member's subscription"
+                ),
+            }
+        }
+    }
+    if answer == Membership::Unknown {
+        warn!(
+            chat_id,
+            target_chat_id, "skipped a private recap because membership is unconfirmed"
+        );
+    }
+    answer == Membership::Present
 }
 
 fn telegram_chat_type(chat: &ChatFullInfo) -> &'static str {
@@ -716,5 +1026,125 @@ fn telegram_chat_type(chat: &ChatFullInfo) -> &'static str {
         "channel"
     } else {
         "private"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        bot::context::RecapRuntimeDependencies,
+        config::AppConfig,
+        db::chat_cleanup,
+        i18n::I18n,
+        redis::recap_state::{InMemoryRecapStateStore, TestClock},
+        services::openai::OpenAiClient,
+    };
+
+    async fn seed_context(directory: &tempfile::TempDir, shift: i64) -> Result<Arc<AppContext>> {
+        let config = AppConfig::from_lookup(|key| match key {
+            "TELEGRAM_BOT_TOKEN" | "OPENAI_API_SECRET" => Some("fixture".into()),
+            "TELEGRAM_BOT_API_ENDPOINT" | "OPENAI_API_HOST" => Some("http://127.0.0.1:9".into()),
+            "REDIS_PORT" => Some("56379".into()),
+            "TIMEZONE_SHIFT_SECONDS" => Some(shift.to_string()),
+            "SQLITE_PATH" => Some(
+                directory
+                    .path()
+                    .join("seed.db")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            _ => None,
+        })?;
+        let db = Database::connect_from_env(&config.db).await?;
+        let openai = OpenAiClient::new(
+            &config.openai,
+            &config.recap_openai,
+            &config.condensed_prompts,
+        )?;
+        Ok(AppContext::new(
+            config,
+            db,
+            I18n::load_from_dir("locales")?,
+            openai,
+            RecapRuntimeDependencies::default(),
+        ))
+    }
+
+    #[tokio::test]
+    async fn startup_seeding_preserves_a_new_rate_scheduled_after_the_first_pass() -> Result<()> {
+        use crate::redis::keys::AUTO_RECAP_QUEUE_KEY;
+
+        // queue_chat reads the wall clock. Project it onto 09:00 UTC so
+        // both rate choices are distinct regardless of the actual hour.
+        const MIDNIGHT: i64 = 1_767_225_600_000; // 2026-01-01 UTC
+        const HOUR: i64 = 3_600_000;
+        let now = Utc::now().timestamp() * 1_000;
+        let shift = (MIDNIGHT + 9 * HOUR - now) / 1_000;
+        let directory = tempfile::tempdir()?;
+        let ctx = seed_context(&directory, shift).await?;
+        let state = InMemoryRecapStateStore::new(Arc::new(TestClock::new(now)));
+        let seeder = DatabaseAutoRecapStartupSeeder {
+            ctx: &ctx,
+            state: &state,
+        };
+        let chat = -100_611_112;
+        feature_flags::enable_recap(&ctx.db, chat, "supergroup", "Changing rate").await?;
+        let old_rate = seeder.find_or_create_rate(chat).await?;
+        assert_eq!(old_rate, 4);
+        assert_eq!(
+            next_auto_recap_at_ms(now, shift, 4) + shift * 1_000,
+            MIDNIGHT + 14 * HOUR
+        );
+        let updated = {
+            let _settings = ctx.access.write(chat).await;
+            recap_options::set_rates_per_day(&ctx.db, chat, 2).await?;
+            queue_next_auto_recap(&state, chat, 2, shift, now).await?
+        };
+        assert_eq!(updated + shift * 1_000, MIDNIGHT + 20 * HOUR);
+        let expected = vec![(updated, encode_auto_recap_member(chat))];
+        assert_eq!(
+            state.raw_zset(AUTO_RECAP_QUEUE_KEY).as_ref(),
+            Some(&expected)
+        );
+        seeder.queue_chat(chat, old_rate).await;
+        assert_eq!(state.raw_zset(AUTO_RECAP_QUEUE_KEY), Some(expected));
+        ctx.db.pool.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn startup_seeding_cannot_recreate_options_after_bot_removal() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let ctx = seed_context(&directory, 0).await?;
+        let state = InMemoryRecapStateStore::new(Arc::new(TestClock::new(0)));
+        let seeder = DatabaseAutoRecapStartupSeeder {
+            ctx: &ctx,
+            state: &state,
+        };
+        let chat_id = -100_611_111;
+        feature_flags::enable_recap(&ctx.db, chat_id, "supergroup", "Seeding").await?;
+        recap_options::find_one_or_create(&ctx.db, chat_id).await?;
+        let listed = seeder.list_enabled_chat_ids().await?;
+        assert_eq!(listed, [chat_id]);
+
+        // Interleave cleanup precisely between the seeder's two DB calls.
+        {
+            let mut membership = ctx.access.write(chat_id).await;
+            membership.set_removed(true);
+            chat_cleanup::prune_chat_data_after_bot_left(&ctx.db, chat_id).await;
+        }
+        assert!(recap_options::find_one(&ctx.db, chat_id).await?.is_none());
+        let rate = seeder.find_or_create_rate(listed[0]).await;
+        assert!(
+            recap_options::find_one(&ctx.db, chat_id).await?.is_none(),
+            "stale startup work recreated a deleted options row"
+        );
+        assert!(
+            rate.is_err(),
+            "a removed chat cannot become ready for scheduling"
+        );
+        ctx.db.pool.close().await;
+        Ok(())
     }
 }

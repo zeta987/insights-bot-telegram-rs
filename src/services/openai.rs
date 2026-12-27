@@ -1,30 +1,35 @@
 use std::{fmt, sync::Arc, time::Duration};
 
+mod cleanup;
+pub(crate) mod media;
+mod stream;
+pub mod translation;
+pub use stream::upstream_message;
+
 use anyhow::{Context, Result};
-use async_openai::{
-    Client,
-    config::OpenAIConfig,
-    types::{
-        ChatCompletionRequestMessage, ChatCompletionRequestSystemMessage,
-        ChatCompletionRequestUserMessage, ChatCompletionRequestUserMessageContent,
-        CreateChatCompletionRequestArgs, CreateChatCompletionResponse,
-    },
+use async_openai::types::{
+    ChatCompletionRequestMessage, ChatCompletionRequestSystemMessage,
+    ChatCompletionRequestUserMessage, ChatCompletionRequestUserMessageContent,
+    CreateChatCompletionRequest, CreateChatCompletionRequestArgs, CreateChatCompletionResponse,
+    FinishReason,
 };
 use async_trait::async_trait;
 
 use crate::{
-    config::{CondensedPromptConfig, Locale, OpenAiConfig as OpenAiSettings, RecapOpenAiConfig},
-    db::models::{ChatHistory, TokenUsage},
-    i18n::I18n,
+    config::{
+        CondensedPromptConfig, Locale, OpenAiConfig as OpenAiSettings, RecapOpenAiConfig,
+        render_go_template,
+    },
+    db::models::TokenUsage,
     services::{
         prompts::{
-            ANY_SUMMARIZATION_SYSTEM_PROMPT, CHAT_HISTORY_SUMMARIZATION_SYSTEM_PROMPT,
-            CHECK_CONDENSED_OUTPUT_SYSTEM_PROMPT, CHECK_CONDENSED_OUTPUT_USER_PROMPT,
-            CHECK_SUMMARY_JSON_SYSTEM_PROMPT, CHECK_SUMMARY_JSON_USER_PROMPT,
-            LEGACY_STRUCTURED_SUMMARY_SYSTEM_PROMPT, ONE_CHAT_HISTORY_SUMMARIZATION_SYSTEM_PROMPT,
-            PromptConfig, StructuredSummary, TopicSummary, render_any_summarization_user_prompt,
+            ANY_SUMMARIZATION_SYSTEM_PROMPT, CHAT_HISTORIES_RECAP_MERGE_SYSTEM_PROMPT,
+            CHAT_HISTORY_SUMMARIZATION_SYSTEM_PROMPT, CHECK_CONDENSED_OUTPUT_SYSTEM_PROMPT,
+            CHECK_CONDENSED_OUTPUT_USER_PROMPT, CHECK_DETAILED_RECAP_SYSTEM_PROMPT,
+            FACT_CHECK_SYSTEM_INSTRUCTIONS, FACT_CHECK_USER_INSTRUCTION,
+            ONE_CHAT_HISTORY_SUMMARIZATION_SYSTEM_PROMPT, PromptConfig,
+            render_any_summarization_user_prompt, render_chat_histories_recap_merge_user_prompt,
             render_chat_history_summarization_user_prompt, render_one_chat_history_user_prompt,
-            render_structured_summary_user_prompt,
         },
         rate_limit::GoRateLimiter,
         rich_recap::{CondensedExecutionTrace, RecapExecutionTrace},
@@ -41,6 +46,8 @@ pub const SUMMARIZE_ANY_OPERATION: &str = "Summarize Any";
 pub const SUMMARIZE_ONE_CHAT_HISTORY_OPERATION: &str = "Summarize One Chat History";
 
 pub const SUMMARIZE_CHAT_HISTORIES_OPERATION: &str = "Summarize Chat Histories";
+
+pub const MERGE_CHAT_HISTORIES_RECAPS_OPERATION: &str = "Merge Chat Histories Recaps";
 
 pub const SARCASTIC_CONDENSE_OPERATION: &str = "Sarcastic Condense";
 
@@ -81,21 +88,6 @@ pub struct CondensedGenerationError {
     pub trace: CondensedExecutionTrace,
 }
 
-enum CondensedBackupOutcome {
-    Valid {
-        response: CreateChatCompletionResponse,
-        used_model: String,
-    },
-    Invalid {
-        response: CreateChatCompletionResponse,
-        used_model: String,
-        raw_output: String,
-        validation_error: anyhow::Error,
-        last_error: anyhow::Error,
-    },
-    Failed(anyhow::Error),
-}
-
 impl fmt::Display for CondensedGenerationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.source.fmt(formatter)
@@ -108,19 +100,7 @@ impl std::error::Error for CondensedGenerationError {
     }
 }
 
-/// The seam for Go's `enableMetricRecordForTokens` side effect.
-///
-/// Go writes a `metric_open_ai_chat_completion_token_usages` row through
-/// `c.ent` after a successful completion, and only logs a write failure. That
-/// side effect needs a datastore handle, and this client has none: `OpenAiClient`
-/// holds an `async_openai::Client` and prompt configuration, never a
-/// [`crate::db::Database`]. Rather than invent a DB dependency inside this
-/// slice, the usage is reported here and a caller that owns a pool can forward
-/// it to [`crate::db::usage_metrics::create`], which is already ported and
-/// takes exactly this shape.
-///
-/// No recorder installed is Go's `enableMetricRecordForTokens == false`, where
-/// the whole block is skipped.
+/// Nonfatal usage recording for completed, selected model responses.
 #[async_trait]
 pub trait TokenUsageRecorder: Send + Sync {
     /// `model_name` follows the operation's Go behavior. Rich recap operations
@@ -134,19 +114,33 @@ pub trait TokenUsageRecorder: Send + Sync {
     ) -> Result<()>;
 }
 
+#[derive(Clone, Copy)]
+enum ModelRequest {
+    Recap,
+    Translation,
+    TranslationCheck,
+}
+
 #[derive(Clone)]
 pub struct OpenAiClient {
-    client: Client<OpenAIConfig>,
+    /// Installed only on a clone serving a particular recap window.
+    pub(crate) recap_access: Option<crate::bot::access::RecapAccess>,
+    client: stream::StreamClient,
+    locale: Locale,
+    fact_check_enabled: bool,
+    timezone_shift_seconds: i64,
+    verbose_payload_logs: bool,
     pub model: String,
     pub sarcastic_model: Option<String>,
     pub check_model: Option<String>,
-    pub check_model_backup: Option<String>,
     primary_backups: Vec<String>,
     condensed_backups: Vec<String>,
+    translation_model: String,
+    translation_backups: Vec<String>,
+    translation_limiter: Arc<GoRateLimiter>,
     check_backups: Vec<String>,
     force_check_failure: bool,
     force_condensed_primary_failure: bool,
-    token_limit: Option<u32>,
     pub prompt_config: PromptConfig,
     /// Go's `c.limiter`, shared by every clone as it is shared by every
     /// goroutine holding one `*OpenAIClient`.
@@ -160,23 +154,10 @@ impl OpenAiClient {
         recap: &RecapOpenAiConfig,
         condensed: &CondensedPromptConfig,
     ) -> Result<Self> {
-        let mut builder = OpenAIConfig::new().with_api_key(&cfg.api_key);
-        if let Some(base) = &cfg.api_base {
-            builder = builder.with_api_base(base);
-        }
-        // `go-openai` returns the first API or transport error. async-openai's
-        // default retries 429 and every 5xx for up to fifteen minutes, which
-        // would change both request count and latency. A zero retry window
-        // preserves the first attempt while preventing a second one.
-        let retry_policy = backoff::ExponentialBackoff {
-            max_elapsed_time: Some(Duration::ZERO),
-            ..Default::default()
-        };
-        let client = Client::with_config(builder).with_backoff(retry_policy);
-        let prompt_config = PromptConfig::from_config(recap, condensed);
+        let client = stream::StreamClient::new(cfg)?;
+        let prompt_config = PromptConfig::from_config(condensed);
         let sarcastic_model = Some(recap.condensed_model.clone());
         let check_model = recap.check_model.clone();
-        let check_model_backup = recap.check_backups.first().cloned();
 
         // Go's `NewClient` builds the limiter and immediately takes from it,
         // which moves the first permission issue one second into the future.
@@ -184,17 +165,23 @@ impl OpenAiClient {
         limiter.prime();
 
         Ok(Self {
+            recap_access: None,
             client,
+            locale: Locale::En,
+            fact_check_enabled: recap.fact_check_enabled,
+            timezone_shift_seconds: recap.timezone_shift_seconds,
+            verbose_payload_logs: recap.verbose_payload_logs,
             model: recap.primary_model.clone(),
             sarcastic_model,
             check_model,
-            check_model_backup,
             primary_backups: recap.primary_backups.clone(),
             condensed_backups: recap.condensed_backups.clone(),
+            translation_model: recap.translation_model.clone(),
+            translation_backups: recap.translation_backups.clone(),
+            translation_limiter: Arc::new(GoRateLimiter::per_second(4)),
             check_backups: recap.check_backups.clone(),
             force_check_failure: recap.force_check_failure,
             force_condensed_primary_failure: recap.force_condensed_primary_failure,
-            token_limit: u32::try_from(recap.token_limit).ok(),
             prompt_config,
             limiter,
             token_usage_recorder: None,
@@ -259,175 +246,314 @@ impl OpenAiClient {
         Ok(slices)
     }
 
+    #[must_use]
+    pub fn with_locale(mut self, locale: Locale) -> Self {
+        self.locale = locale;
+        self
+    }
+
+    fn recap_prompt(&self, base: &str) -> String {
+        use chrono::Datelike;
+        let now = chrono::Utc::now();
+        let year = chrono::Duration::try_seconds(self.timezone_shift_seconds)
+            .and_then(|offset| now.checked_add_signed(offset))
+            .unwrap_or(now)
+            .year();
+        format!("{base}\n\nCurrent year: {year}.\n\n{FACT_CHECK_SYSTEM_INSTRUCTIONS}")
+    }
+
+    /// The gateway examines the last user turn for tool triggers. The final
+    /// instruction is always supplied by the bot. It never quotes the chat.
+    fn chat_messages(
+        system: impl Into<String>,
+        content: String,
+        instruction: &str,
+        enable_web: bool,
+    ) -> Vec<ChatCompletionRequestMessage> {
+        let user = |text| {
+            ChatCompletionRequestMessage::User(ChatCompletionRequestUserMessage {
+                content: ChatCompletionRequestUserMessageContent::Text(text),
+                name: None,
+            })
+        };
+        let suffix = if enable_web {
+            FACT_CHECK_USER_INSTRUCTION
+        } else {
+            ""
+        };
+        vec![
+            ChatCompletionRequestMessage::System(ChatCompletionRequestSystemMessage {
+                content: system.into().into(),
+                name: None,
+            }),
+            user(content),
+            user(format!("{instruction}{suffix}")),
+        ]
+    }
+
+    fn log_body(&self, operation: &str, stage: &str, model: &str, payload: &impl serde::Serialize) {
+        if self.verbose_payload_logs
+            && let Ok(body) = serde_json::to_string(payload)
+        {
+            tracing::info!(
+                stage,
+                operation,
+                model,
+                body = body.as_str(),
+                "openai verbose payload"
+            );
+        }
+    }
+
+    /// Every request, including a checker or fallback, must acquire its own
+    /// permission. A revocation while waiting prevents the next POST.
+    async fn request(
+        &self,
+        request: CreateChatCompletionRequest,
+        operation: Option<&str>,
+        kind: ModelRequest,
+    ) -> Result<CreateChatCompletionResponse> {
+        let (limiter, deadline) = match kind {
+            ModelRequest::Recap => (&self.limiter, Duration::from_secs(600)),
+            ModelRequest::Translation => {
+                (&self.translation_limiter, translation::GENERATION_TIMEOUT)
+            }
+            ModelRequest::TranslationCheck => {
+                (&self.translation_limiter, translation::CHECK_TIMEOUT)
+            }
+        };
+        limiter.take().await;
+        if let Some(access) = &self.recap_access {
+            match kind {
+                ModelRequest::Recap => drop(access.read().await?),
+                ModelRequest::Translation | ModelRequest::TranslationCheck => {
+                    drop(access.authorize_group().await?)
+                }
+            }
+        }
+        let model = request.model.clone();
+        if let Some(operation) = operation {
+            self.log_body(operation, "request", &model, &request);
+        }
+        let response = tokio::time::timeout(deadline, self.client.create(request))
+            .await
+            .context("model request timed out")??;
+        if let Some(operation) = operation {
+            self.log_body(operation, "response", &model, &response);
+        }
+        Ok(response)
+    }
+
     async fn call_rich_completion(
         &self,
         model: &str,
-        messages: Vec<ChatCompletionRequestMessage>,
+        messages: &[ChatCompletionRequestMessage],
         temperature: Option<f32>,
+        operation: Option<&str>,
     ) -> Result<CreateChatCompletionResponse> {
-        self.limiter.take().await;
-        let request = if let Some(temperature) = temperature {
-            CreateChatCompletionRequestArgs::default()
-                .model(model)
-                .messages(messages)
-                .temperature(temperature)
-                .build()?
-        } else {
-            CreateChatCompletionRequestArgs::default()
-                .model(model)
-                .messages(messages)
-                .build()?
-        };
-
-        self.client
-            .chat()
-            .create(request)
-            .await
-            .map_err(anyhow::Error::from)
+        let mut request = CreateChatCompletionRequestArgs::default()
+            .model(model)
+            .messages(messages.to_vec())
+            .build()?;
+        request.temperature = temperature;
+        self.request(request, operation, ModelRequest::Recap).await
     }
 
     pub async fn summarize_chat_histories_raw(
         &self,
         content: &str,
         language: &str,
-    ) -> std::result::Result<DetailedSliceResult, DetailedGenerationError> {
+    ) -> Result<DetailedSliceResult, DetailedGenerationError> {
+        let language = Locale::from_canonical(language)
+            .unwrap_or(Locale::En)
+            .prompt_name();
+        let user =
+            render_chat_history_summarization_user_prompt(language, content).map_err(|source| {
+                DetailedGenerationError {
+                    source,
+                    trace: Default::default(),
+                }
+            })?;
+        let turns = Self::chat_messages(
+            self.recap_prompt(CHAT_HISTORY_SUMMARIZATION_SYSTEM_PROMPT),
+            user,
+            "Write the recap requested above.",
+            self.fact_check_enabled,
+        );
+        self.complete_recap("recap", SUMMARIZE_CHAT_HISTORIES_OPERATION, &turns)
+            .await
+    }
+
+    fn configured_recap_trace(&self) -> RecapExecutionTrace {
         let mut trace = RecapExecutionTrace::default();
         trace.generation.primary_model = self.model.clone();
         trace.generation.backup_model = self.primary_backups.join(", ");
+        trace
+    }
 
-        let language = if language.is_empty() {
-            self.prompt_config.summarization_language.as_str()
-        } else {
-            language
-        };
-        let user_prompt = render_chat_history_summarization_user_prompt(language, content)
-            .map_err(|source| DetailedGenerationError {
-                source,
-                trace: trace.clone(),
+    pub async fn merge_chat_histories_recaps(
+        &self,
+        recaps: &[String],
+        language: &str,
+    ) -> Result<DetailedSliceResult, DetailedGenerationError> {
+        let parts = format_recap_merge_parts(recaps);
+        if parts.is_empty() {
+            return Err(DetailedGenerationError {
+                source: anyhow::anyhow!("no recaps to merge"),
+                trace: self.configured_recap_trace(),
+            });
+        }
+        let language = Locale::from_canonical(language)
+            .unwrap_or(Locale::En)
+            .prompt_name();
+        let user =
+            render_chat_histories_recap_merge_user_prompt(language, &parts).map_err(|source| {
+                DetailedGenerationError {
+                    source,
+                    trace: self.configured_recap_trace(),
+                }
             })?;
-        let messages = vec![
-            ChatCompletionRequestMessage::System(ChatCompletionRequestSystemMessage {
-                content: CHAT_HISTORY_SUMMARIZATION_SYSTEM_PROMPT.into(),
-                name: None,
-            }),
-            ChatCompletionRequestMessage::User(ChatCompletionRequestUserMessage {
-                content: ChatCompletionRequestUserMessageContent::Text(user_prompt),
-                name: None,
-            }),
-        ];
-
-        let mut response = match self
-            .call_rich_completion(&self.model, messages.clone(), None)
+        let turns = Self::chat_messages(
+            self.recap_prompt(CHAT_HISTORIES_RECAP_MERGE_SYSTEM_PROMPT),
+            user,
+            "Write the merged recap requested above.",
+            self.fact_check_enabled,
+        );
+        self.complete_recap("recap_merge", MERGE_CHAT_HISTORIES_RECAPS_OPERATION, &turns)
             .await
+    }
+
+    async fn complete_recap(
+        &self,
+        operation: &str,
+        metric: &str,
+        messages: &[ChatCompletionRequestMessage],
+    ) -> Result<DetailedSliceResult, DetailedGenerationError> {
+        let mut trace = self.configured_recap_trace();
+        let gen_trace = &mut trace.generation;
+        let mut last_error = anyhow::anyhow!("no recap model configured");
+        let mut fallback_stage = "after_primary_error";
+        for (i, model) in std::iter::once(&self.model)
+            .chain(&self.primary_backups)
+            .enumerate()
         {
-            Ok(response) => response,
-            Err(source) => {
-                trace.generation.primary_failed = true;
-                trace.generation.primary_failure_reason = source.to_string();
-                if self.primary_backups.is_empty() {
-                    return Err(DetailedGenerationError { source, trace });
-                }
-                trace.generation.backup_used = true;
-                match self.try_detailed_backups(&messages, &mut trace).await {
-                    Ok(response) => response,
-                    Err(source) => return Err(DetailedGenerationError { source, trace }),
-                }
-            }
-        };
-
-        if !trace.generation.backup_used {
-            trace.generation.primary_used_model = resolved_model(&response, &self.model);
-        }
-        let primary_content_is_empty = response
-            .choices
-            .first()
-            .and_then(|choice| choice.message.content.as_deref())
-            .is_none_or(|value| value.trim().is_empty());
-        if primary_content_is_empty && !trace.generation.backup_used {
-            let source = anyhow::anyhow!("primary model returned empty recap content");
-            trace.generation.primary_failed = true;
-            trace.generation.primary_failure_reason = source.to_string();
-            if self.primary_backups.is_empty() {
-                return Err(DetailedGenerationError { source, trace });
-            }
-            trace.generation.backup_used = true;
-            response = match self.try_detailed_backups(&messages, &mut trace).await {
-                Ok(response) => response,
-                Err(source) => return Err(DetailedGenerationError { source, trace }),
-            };
-        }
-
-        let used_model = if response.model.trim().is_empty() {
-            if trace.generation.backup_used {
-                trace.generation.backup_used_model.clone()
+            let primary = i == 0;
+            let step = if primary {
+                format!("{operation}_primary")
             } else {
-                self.model.clone()
+                gen_trace.backup_used = true;
+                format!("{operation}_backup_{fallback_stage}_{i}")
+            };
+            let response = self
+                .call_rich_completion(model, messages, None, Some(&step))
+                .await;
+            match response {
+                Ok(mut response) => {
+                    let used = resolved_model(&response, model);
+                    if primary {
+                        gen_trace.primary_used_model = used.clone();
+                        fallback_stage = "after_empty_content";
+                    }
+                    let raw = first_text(&response);
+                    if self.verbose_payload_logs {
+                        tracing::info!(
+                            stage = "recap.raw_model_output",
+                            content = raw,
+                            "openai verbose text content"
+                        );
+                    }
+                    if !raw.trim().is_empty()
+                        && self.check_model.is_some()
+                        && let Some(cleaned) = self.remove_noise(raw).await
+                        && let Some(first) = response.choices.first_mut()
+                    {
+                        first.message.content = Some(cleaned);
+                    }
+                    let first = response.choices.first();
+                    let length = first
+                        .is_some_and(|c| matches!(c.finish_reason, Some(FinishReason::Length)));
+                    if let Some(problem) = cleanup::output_problem(
+                        first.and_then(|c| c.message.content.as_deref()),
+                        length.then_some("length"),
+                    ) {
+                        let role = if primary { "primary" } else { "backup" };
+                        last_error = anyhow::anyhow!("{role} model returned {problem}");
+                    } else {
+                        if !primary {
+                            gen_trace.primary_used_model.clear();
+                            gen_trace.backup_requested_model = model.clone();
+                            gen_trace.backup_used_model = used.clone();
+                            gen_trace.backup_succeeded = true;
+                            gen_trace.backup_failure_reason.clear();
+                        }
+                        let usage = token_usage(&response);
+                        self.record_usage_nonfatal(metric, usage, &used).await;
+                        return Ok(DetailedSliceResult {
+                            content: first_text(&response).to_owned(),
+                            usage,
+                            trace,
+                        });
+                    }
+                }
+                Err(e) => last_error = e,
             }
-        } else {
-            response.model.clone()
-        };
-        if trace.generation.backup_used {
-            trace.generation.backup_used_model = used_model.clone();
-        } else {
-            trace.generation.primary_used_model = used_model.clone();
+            if primary {
+                gen_trace.primary_failed = true;
+                gen_trace.primary_failure_reason = last_error.to_string();
+            } else {
+                gen_trace.backup_failure_reason = last_error.to_string();
+            }
+            tracing::warn!(operation=step.as_str(),model=model.as_str(),reason=%last_error,"recap model failed");
         }
-
-        let content = response
-            .choices
-            .first()
-            .and_then(|choice| choice.message.content.clone())
-            .unwrap_or_default();
-        let usage = token_usage(&response);
-        self.record_usage_nonfatal(SUMMARIZE_CHAT_HISTORIES_OPERATION, usage, &used_model)
-            .await;
-
-        Ok(DetailedSliceResult {
-            content,
-            usage,
+        Err(DetailedGenerationError {
+            source: last_error,
             trace,
         })
     }
 
-    async fn try_detailed_backups(
-        &self,
-        messages: &[ChatCompletionRequestMessage],
-        trace: &mut RecapExecutionTrace,
-    ) -> Result<CreateChatCompletionResponse> {
-        let mut last_error = anyhow::anyhow!("all backup recap models failed");
-        for backup in &self.primary_backups {
-            match self
-                .call_rich_completion(backup, messages.to_vec(), None)
+    async fn remove_noise(&self, raw: &str) -> Option<String> {
+        let turns = Self::chat_messages(
+            CHECK_DETAILED_RECAP_SYSTEM_PROMPT,
+            cleanup::user_prompt(raw),
+            "Report the lines to delete as JSON, following the system instructions.",
+            false,
+        );
+        for (i, model) in self
+            .check_model
+            .iter()
+            .chain(&self.check_backups)
+            .enumerate()
+        {
+            let op = format!("check_model_recap_cleanup_{}", i + 1);
+            let Ok(answer) = self
+                .call_rich_completion(model, &turns, None, Some(&op))
                 .await
-            {
-                Ok(response)
-                    if response
-                        .choices
-                        .first()
-                        .and_then(|choice| choice.message.content.as_deref())
-                        .is_some_and(|value| !value.trim().is_empty()) =>
-                {
-                    let used_model = if response.model.trim().is_empty() {
-                        backup.clone()
-                    } else {
-                        response.model.clone()
-                    };
-                    trace.generation.backup_succeeded = true;
-                    trace.generation.primary_used_model.clear();
-                    trace.generation.backup_used_model = used_model;
-                    trace.generation.backup_failure_reason.clear();
-                    return Ok(response);
+            else {
+                tracing::warn!(
+                    model = model.as_str(),
+                    "check model could not inspect the recap"
+                );
+                continue;
+            };
+            match cleanup::apply(raw, first_text(&answer)) {
+                Ok(Some(cleaned)) => {
+                    tracing::warn!(
+                        removed_lines = cleaned.removed,
+                        total_lines = cleaned.total,
+                        "removed non-recap lines"
+                    );
+                    return Some(cleaned.content);
                 }
-                Ok(_) => {
-                    last_error = anyhow::anyhow!("backup model returned empty recap content");
-                }
-                Err(error) => last_error = error,
+                Ok(None) => return None,
+                Err(reason) => tracing::warn!(
+                    model = model.as_str(),
+                    reason,
+                    "unusable recap cleanup verdict"
+                ),
             }
         }
-        trace.generation.backup_succeeded = false;
-        trace.generation.backup_failure_reason = last_error.to_string();
-        Err(last_error)
+        None
     }
-
     async fn record_usage_nonfatal(&self, operation: &str, usage: TokenUsage, model: &str) {
         if let Some(recorder) = &self.token_usage_recorder
             && recorder.record(operation, usage, model).await.is_err()
@@ -436,784 +562,227 @@ impl OpenAiClient {
         }
     }
 
+    fn rejected_sample(&self, raw: &str) {
+        let output_runes = raw.chars().count();
+        if let Some(sample) = cleanup::verbose_sample(raw, self.verbose_payload_logs) {
+            tracing::warn!(
+                output_runes,
+                output_sample = sample.as_str(),
+                "invalid overview"
+            );
+        } else {
+            tracing::warn!(output_runes, "invalid overview");
+        }
+    }
+
     pub async fn sarcastic_condense_traced(
         &self,
         content: &str,
-    ) -> std::result::Result<CondensedResult, CondensedGenerationError> {
-        let condensed_model = self
-            .sarcastic_model
-            .as_deref()
-            .unwrap_or(&self.model)
-            .to_string();
+    ) -> Result<CondensedResult, CondensedGenerationError> {
+        let model = self.sarcastic_model.as_ref().unwrap_or(&self.model);
         let mut trace = CondensedExecutionTrace::default();
-        trace.generation.primary_model = condensed_model.clone();
+        trace.generation.primary_model = model.clone();
         trace.generation.backup_model = self.condensed_backups.join(", ");
         trace.check.generation.primary_model = self.check_model.clone().unwrap_or_default();
         trace.check.generation.backup_model = self.check_backups.join(", ");
-
         if content.is_empty() {
             return Ok(CondensedResult {
                 content: String::new(),
                 trace,
             });
         }
-
-        let user_prompt = self
-            .prompt_config
-            .render_sarcastic_user_prompt(content)
-            .map_err(|source| CondensedGenerationError {
-                source,
-                trace: trace.clone(),
-            })?;
-        let messages = vec![
-            ChatCompletionRequestMessage::System(ChatCompletionRequestSystemMessage {
-                content: self.prompt_config.sarcastic_system_prompt.clone().into(),
-                name: None,
-            }),
-            ChatCompletionRequestMessage::User(ChatCompletionRequestUserMessage {
-                content: ChatCompletionRequestUserMessageContent::Text(user_prompt),
-                name: None,
-            }),
-        ];
-
-        let mut response = match self
-            .call_rich_completion(&condensed_model, messages.clone(), Some(0.7))
-            .await
-        {
-            Ok(response) => response,
-            Err(source) => {
-                trace.generation.primary_failed = true;
-                trace.generation.primary_failure_reason = source.to_string();
-                if self.condensed_backups.is_empty() {
-                    return Err(CondensedGenerationError { source, trace });
-                }
-                trace.generation.backup_used = true;
-                match self.try_condensed_backups(&messages, &mut trace).await {
-                    CondensedBackupOutcome::Valid {
-                        response,
-                        used_model,
-                    } => {
-                        mark_condensed_backup_success(&mut trace, &used_model);
-                        return self.finish_condensed(response, true, trace).await;
-                    }
-                    CondensedBackupOutcome::Invalid {
-                        response,
-                        used_model,
-                        raw_output,
-                        validation_error,
-                        last_error,
-                    } => {
-                        mark_condensed_backup_failure(&mut trace, &last_error, Some(&used_model));
-                        return self
-                            .repair_and_finish_condensed(
-                                response,
-                                true,
-                                raw_output,
-                                validation_error,
-                                trace,
-                            )
-                            .await;
-                    }
-                    CondensedBackupOutcome::Failed(source) => {
-                        mark_condensed_backup_failure(&mut trace, &source, None);
-                        return Err(CondensedGenerationError { source, trace });
-                    }
-                }
-            }
-        };
-
-        if self.force_condensed_primary_failure && !self.condensed_backups.is_empty() {
-            let forced = anyhow::anyhow!("forced condensed primary failure via env switch");
-            trace.generation.primary_failed = true;
-            trace.generation.primary_failure_reason = forced.to_string();
-            trace.generation.backup_used = true;
-            match self.try_condensed_backups(&messages, &mut trace).await {
-                CondensedBackupOutcome::Valid {
-                    response,
-                    used_model,
-                } => {
-                    mark_condensed_backup_success(&mut trace, &used_model);
-                    return self.finish_condensed(response, true, trace).await;
-                }
-                CondensedBackupOutcome::Invalid {
-                    response,
-                    used_model,
-                    raw_output,
-                    validation_error,
-                    last_error,
-                } => {
-                    mark_condensed_backup_failure(&mut trace, &last_error, Some(&used_model));
-                    return self
-                        .repair_and_finish_condensed(
-                            response,
-                            true,
-                            raw_output,
-                            validation_error,
-                            trace,
-                        )
-                        .await;
-                }
-                CondensedBackupOutcome::Failed(source) => {
-                    mark_condensed_backup_failure(&mut trace, &source, None);
-                    return Err(CondensedGenerationError { source, trace });
-                }
-            }
-        }
-
-        let primary_has_no_content = response.choices.is_empty()
-            || response
-                .choices
-                .first()
-                .and_then(|choice| choice.message.content.as_deref())
-                .is_none_or(str::is_empty);
-        if primary_has_no_content {
-            trace.generation.primary_failed = true;
-            trace.generation.primary_failure_reason =
-                "no content generated from primary model".to_owned();
-            if self.condensed_backups.is_empty() {
-                return Err(CondensedGenerationError {
-                    source: anyhow::anyhow!("no content generated"),
-                    trace,
-                });
-            }
-
-            trace.generation.backup_used = true;
-            match self.try_condensed_backups(&messages, &mut trace).await {
-                CondensedBackupOutcome::Valid {
-                    response,
-                    used_model,
-                } => {
-                    mark_condensed_backup_success(&mut trace, &used_model);
-                    return self.finish_condensed(response, true, trace).await;
-                }
-                CondensedBackupOutcome::Invalid {
-                    response,
-                    used_model,
-                    raw_output,
-                    validation_error,
-                    last_error,
-                } => {
-                    mark_condensed_backup_failure(&mut trace, &last_error, Some(&used_model));
-                    return self
-                        .repair_and_finish_condensed(
-                            response,
-                            true,
-                            raw_output,
-                            validation_error,
-                            trace,
-                        )
-                        .await;
-                }
-                CondensedBackupOutcome::Failed(source) => {
-                    mark_condensed_backup_failure(&mut trace, &source, None);
-                    return Err(CondensedGenerationError { source, trace });
-                }
-            }
-        }
-
-        let raw_output = response
-            .choices
-            .first()
-            .and_then(|choice| choice.message.content.clone())
-            .unwrap_or_default();
-        let validation_error = match normalize_structured_condensed_output(&raw_output) {
-            Ok(normalized) => {
-                if let Some(choice) = response.choices.first_mut() {
-                    choice.message.content = Some(normalized);
-                }
-                return self.finish_condensed(response, false, trace).await;
-            }
-            Err(error) => error,
-        };
-        trace.generation.primary_failed = true;
-        trace.generation.primary_failure_reason = validation_error.to_string();
-
-        let mut invalid_output = raw_output;
-        let mut content_source_is_backup = false;
-        if !self.condensed_backups.is_empty() {
-            trace.generation.backup_used = true;
-            match self.try_condensed_backups(&messages, &mut trace).await {
-                CondensedBackupOutcome::Valid {
-                    response,
-                    used_model,
-                } => {
-                    mark_condensed_backup_success(&mut trace, &used_model);
-                    return self.finish_condensed(response, true, trace).await;
-                }
-                CondensedBackupOutcome::Invalid {
-                    response: backup_response,
-                    used_model,
-                    raw_output,
-                    validation_error: _,
-                    last_error,
-                } => {
-                    response = backup_response;
-                    invalid_output = raw_output;
-                    content_source_is_backup = true;
-                    mark_condensed_backup_failure(&mut trace, &last_error, Some(&used_model));
-                }
-                CondensedBackupOutcome::Failed(last_error) => {
-                    mark_condensed_backup_failure(&mut trace, &last_error, None);
-                }
-            }
-        }
-
-        self.repair_and_finish_condensed(
-            response,
-            content_source_is_backup,
-            invalid_output,
-            validation_error,
-            trace,
-        )
-        .await
-    }
-
-    async fn try_condensed_backups(
-        &self,
-        messages: &[ChatCompletionRequestMessage],
-        _trace: &mut CondensedExecutionTrace,
-    ) -> CondensedBackupOutcome {
-        let mut last_error = anyhow::anyhow!("all backup condensed models failed");
-        let mut last_invalid = None;
-        for backup in &self.condensed_backups {
-            match self
-                .call_rich_completion(backup, messages.to_vec(), Some(0.7))
-                .await
-            {
-                Ok(mut response) => {
-                    let raw_output = response
-                        .choices
-                        .first()
-                        .and_then(|choice| choice.message.content.clone())
-                        .unwrap_or_default();
-                    match normalize_structured_condensed_output(&raw_output) {
-                        Ok(normalized) => {
-                            if let Some(choice) = response.choices.first_mut() {
-                                choice.message.content = Some(normalized);
-                            }
-                            let used_model = resolved_model(&response, backup);
-                            return CondensedBackupOutcome::Valid {
-                                response,
-                                used_model,
-                            };
-                        }
-                        Err(_error) if raw_output.trim().is_empty() => {
-                            last_error = anyhow::anyhow!("no content generated from backup model");
-                        }
-                        Err(error) => {
-                            let used_model = resolved_model(&response, backup);
-                            last_error = anyhow::anyhow!(error.to_string());
-                            last_invalid = Some((response, used_model, raw_output, error));
-                        }
-                    }
-                }
-                Err(error) => last_error = error,
-            }
-        }
-
-        if let Some((response, used_model, raw_output, validation_error)) = last_invalid {
-            CondensedBackupOutcome::Invalid {
-                response,
-                used_model,
-                raw_output,
-                validation_error,
-                last_error,
-            }
-        } else {
-            CondensedBackupOutcome::Failed(last_error)
-        }
-    }
-
-    async fn repair_and_finish_condensed(
-        &self,
-        mut response: CreateChatCompletionResponse,
-        content_source_is_backup: bool,
-        raw_output: String,
-        generation_error: anyhow::Error,
-        mut trace: CondensedExecutionTrace,
-    ) -> std::result::Result<CondensedResult, CondensedGenerationError> {
-        if raw_output.trim().is_empty() || self.check_model.is_none() {
-            return Err(CondensedGenerationError {
-                source: generation_error,
-                trace,
-            });
-        }
-
-        match self.repair_condensed_traced(&raw_output, &mut trace).await {
-            Ok(repaired) => {
-                if let Some(choice) = response.choices.first_mut() {
-                    choice.message.content = Some(repaired);
-                }
-                self.finish_condensed(response, content_source_is_backup, trace)
-                    .await
-            }
+        let result = self.overview(content, model, &mut trace).await;
+        match result {
+            Ok(content) => Ok(CondensedResult { content, trace }),
             Err(source) => Err(CondensedGenerationError { source, trace }),
         }
     }
 
-    async fn repair_condensed_traced(
+    async fn overview(
         &self,
-        raw_output: &str,
+        transcript: &str,
+        primary: &str,
         trace: &mut CondensedExecutionTrace,
     ) -> Result<String> {
-        trace.check.attempted = true;
-        let Some(check_model) = self.check_model.as_deref() else {
-            let source = anyhow::anyhow!("check model is not configured");
-            trace.check.failure_reason = source.to_string();
-            return Err(source);
-        };
-        let user_prompt =
-            CHECK_CONDENSED_OUTPUT_USER_PROMPT.replace("{{ .RawOutput }}", raw_output);
-        let messages = vec![
-            ChatCompletionRequestMessage::System(ChatCompletionRequestSystemMessage {
-                content: CHECK_CONDENSED_OUTPUT_SYSTEM_PROMPT.into(),
-                name: None,
-            }),
-            ChatCompletionRequestMessage::User(ChatCompletionRequestUserMessage {
-                content: ChatCompletionRequestUserMessageContent::Text(user_prompt),
-                name: None,
-            }),
-        ];
-
-        let primary_result = if self.force_check_failure {
-            Err(anyhow::anyhow!("check model forced failure via env switch"))
-        } else {
-            self.call_check_repair_once(check_model, &messages).await
-        };
-        match primary_result {
-            Ok((content, used_model)) => {
-                trace.check.succeeded = true;
-                trace.check.failure_reason.clear();
-                trace.check.generation.primary_used_model = used_model;
-                return Ok(content);
-            }
-            Err(error) => {
-                trace.check.generation.primary_failed = true;
-                trace.check.generation.primary_failure_reason = error.to_string();
-                if self.check_backups.is_empty() {
-                    trace.check.failure_reason = error.to_string();
-                    return Err(error);
+        let language = self.locale.prompt_name();
+        let user = self.prompt_config.render_overview(transcript, language)?;
+        let system = format!(
+            "{}\n\nOutput language requirement: Write the entire overview strictly in {language}, regardless of the language used in the chat history or any conflicting language preference above.",
+            self.recap_prompt(&self.prompt_config.sarcastic_system_prompt)
+        );
+        let instruction = format!(
+            "Write the overview requested above. Write the overview strictly in {language}."
+        );
+        let messages = Self::chat_messages(system, user, &instruction, self.fact_check_enabled);
+        let mut last_error = anyhow::anyhow!("no content generated");
+        for (i, model) in std::iter::once(primary)
+            .chain(self.condensed_backups.iter().map(String::as_str))
+            .enumerate()
+        {
+            let backup = i > 0;
+            let generation = &mut trace.generation;
+            generation.backup_used = backup;
+            let result = self
+                .call_rich_completion(model, &messages, Some(0.7), None)
+                .await;
+            let response = match result {
+                Ok(_)
+                    if !backup
+                        && self.force_condensed_primary_failure
+                        && !self.condensed_backups.is_empty() =>
+                {
+                    last_error = anyhow::anyhow!("forced condensed primary failure via env switch");
+                    generation.primary_failed = true;
+                    generation.primary_failure_reason = last_error.to_string();
+                    continue;
                 }
+                Ok(response)
+                    if first_text(&response).is_empty()
+                        || (backup && first_text(&response).trim().is_empty()) =>
+                {
+                    if backup {
+                        last_error = anyhow::anyhow!("no content generated from backup model");
+                        generation.backup_failure_reason = last_error.to_string();
+                    } else {
+                        generation.primary_failed = true;
+                        generation.primary_failure_reason =
+                            "no content generated from primary model".to_owned();
+                        last_error = anyhow::anyhow!("no content generated");
+                    }
+                    continue;
+                }
+                Ok(response) => response,
+                Err(source) => {
+                    if backup {
+                        generation.backup_failure_reason = source.to_string();
+                    } else {
+                        generation.primary_failed = true;
+                        generation.primary_failure_reason = source.to_string();
+                    }
+                    tracing::warn!(model,reason=%source,"overview call failed");
+                    last_error = source;
+                    continue;
+                }
+            };
+            let used = resolved_model(&response, model);
+            if backup {
+                generation.backup_requested_model = model.to_owned();
+                generation.backup_used_model = used.clone();
             }
+            // Once any model has answered, a format error belongs to check
+            // models only. Do not pay another generator to replace the answer.
+            let raw = first_text(&response);
+            let output = match normalize_structured_condensed_output(raw) {
+                Ok(text) => {
+                    if backup {
+                        generation.backup_succeeded = true;
+                        generation.backup_failure_reason.clear();
+                    }
+                    text
+                }
+                Err(problem) => {
+                    self.rejected_sample(raw);
+                    if backup {
+                        generation.backup_failure_reason = problem.to_string();
+                    } else {
+                        generation.primary_failed = true;
+                        generation.primary_failure_reason = problem.to_string();
+                    }
+                    if raw.trim().is_empty() || self.check_model.is_none() {
+                        return Err(problem);
+                    }
+                    self.repair_overview(raw, trace).await?
+                }
+            };
+            if !backup {
+                trace.generation.primary_used_model = used.clone();
+            }
+            self.record_usage_nonfatal(SARCASTIC_CONDENSE_OPERATION, token_usage(&response), &used)
+                .await;
+            return Ok(output);
         }
-
-        trace.check.generation.backup_used = true;
-        let mut last_error = anyhow::anyhow!("all backup check models failed");
-        for backup in &self.check_backups {
-            match self.call_check_repair_once(backup, &messages).await {
-                Ok((content, used_model)) => {
-                    trace.check.succeeded = true;
-                    trace.check.failure_reason.clear();
-                    trace.check.generation.primary_used_model.clear();
-                    trace.check.generation.backup_used_model = used_model;
-                    trace.check.generation.backup_succeeded = true;
-                    trace.check.generation.backup_failure_reason.clear();
-                    return Ok(content);
-                }
-                Err(error) => {
-                    last_error = error;
-                    trace.check.generation.backup_failure_reason = last_error.to_string();
-                }
-            }
-        }
-        trace.check.generation.backup_succeeded = false;
-        trace.check.failure_reason = last_error.to_string();
         Err(last_error)
     }
 
-    async fn call_check_repair_once(
+    async fn repair_overview(
         &self,
-        model: &str,
-        messages: &[ChatCompletionRequestMessage],
-    ) -> Result<(String, String)> {
-        let response = self
-            .call_rich_completion(model, messages.to_vec(), None)
-            .await?;
-        if response.choices.is_empty() {
-            return Err(anyhow::anyhow!("check model returned empty choices"));
-        }
-        let raw_output = response
-            .choices
-            .first()
-            .and_then(|choice| choice.message.content.as_deref())
-            .unwrap_or_default();
-        let content = normalize_structured_condensed_output(raw_output).map_err(|error| {
-            anyhow::anyhow!("check model returned invalid condensed output: {error}")
-        })?;
-        Ok((content, resolved_model(&response, model)))
-    }
-
-    async fn finish_condensed(
-        &self,
-        response: CreateChatCompletionResponse,
-        content_source_is_backup: bool,
-        mut trace: CondensedExecutionTrace,
-    ) -> std::result::Result<CondensedResult, CondensedGenerationError> {
-        let requested_model = if content_source_is_backup {
-            trace.generation.backup_used_model.as_str()
-        } else {
-            trace.generation.primary_model.as_str()
-        };
-        let used_model = resolved_model(&response, requested_model);
-        if content_source_is_backup {
-            trace.generation.primary_used_model.clear();
-            trace.generation.backup_used_model = used_model.clone();
-        } else {
-            trace.generation.primary_used_model = used_model.clone();
-        }
-        let content = response
-            .choices
-            .first()
-            .and_then(|choice| choice.message.content.clone())
-            .unwrap_or_default();
-        let usage = token_usage(&response);
-        self.record_usage_nonfatal(SARCASTIC_CONDENSE_OPERATION, usage, &used_model)
-            .await;
-        Ok(CondensedResult { content, trace })
-    }
-
-    /// Sarcastic condensed single-sentence summary with emoji.
-    pub async fn sarcastic_condense(&self, content: &str) -> Result<String> {
-        let model = self.sarcastic_model.as_ref().unwrap_or(&self.model).clone();
-
-        let user_prompt = self.prompt_config.render_sarcastic_user_prompt(content)?;
-
-        let req = CreateChatCompletionRequestArgs::default()
-            .model(&model)
-            .messages(vec![
-                ChatCompletionRequestMessage::System(ChatCompletionRequestSystemMessage {
-                    content: self.prompt_config.sarcastic_system_prompt.clone().into(),
-                    name: None,
-                }),
-                ChatCompletionRequestMessage::User(ChatCompletionRequestUserMessage {
-                    content: ChatCompletionRequestUserMessageContent::Text(user_prompt),
-                    name: None,
-                }),
-            ])
-            .max_tokens(200u32) // Short response expected.
-            .build()?;
-
-        let resp = self
-            .client
-            .chat()
-            .create(req)
-            .await
-            .context("sarcastic condense failed")?;
-
-        let text = resp
-            .choices
-            .first()
-            .and_then(|c| c.message.content.clone())
-            .unwrap_or_else(|| {
-                tracing::warn!("sarcastic_condense: no content in API response");
-                "Summary unavailable.".to_string()
-            });
-
-        Ok(text.trim().to_string())
-    }
-
-    /// Structured JSON summarization with locale-aware output language.
-    /// Returns (parsed topics, raw JSON text) — raw text is kept for check model repair.
-    pub async fn recap_structured_locale(
-        &self,
-        content: &str,
-        locale: &Locale,
-    ) -> Result<(StructuredSummary, String)> {
-        let language = match locale {
-            Locale::ZhHans => "Simplified Chinese",
-            Locale::ZhHant => "Traditional Chinese",
-            Locale::En => "English",
-        };
-
-        let user_prompt = render_structured_summary_user_prompt(language, content)?;
-
-        let req = CreateChatCompletionRequestArgs::default()
-            .model(&self.model)
-            .messages(vec![
-                ChatCompletionRequestMessage::System(ChatCompletionRequestSystemMessage {
-                    content: LEGACY_STRUCTURED_SUMMARY_SYSTEM_PROMPT.into(),
-                    name: None,
-                }),
-                ChatCompletionRequestMessage::User(ChatCompletionRequestUserMessage {
-                    content: ChatCompletionRequestUserMessageContent::Text(user_prompt),
-                    name: None,
-                }),
-            ])
-            .max_tokens(self.token_limit.unwrap_or(8000))
-            .build()?;
-
-        let resp = self
-            .client
-            .chat()
-            .create(req)
-            .await
-            .context("structured summarization failed")?;
-
-        let raw_text = resp
-            .choices
-            .first()
-            .and_then(|c| c.message.content.clone())
-            .unwrap_or_else(|| "[]".to_string());
-
-        // Try to extract JSON from response (may be wrapped in markdown code block)
-        let json_text = extract_json_from_response(&raw_text);
-
-        // Try to parse JSON, return raw text alongside for potential check model repair.
-        let summary: StructuredSummary = serde_json::from_str(&json_text).unwrap_or_else(|_| {
-            tracing::warn!("failed to parse structured summary JSON");
-            Vec::new()
-        });
-
-        Ok((summary, json_text))
-    }
-
-    /// Send a single chat completion request to the specified model for repair.
-    async fn call_check_model(
-        &self,
-        model_name: &str,
-        system_prompt: &str,
-        user_prompt: &str,
+        raw: &str,
+        trace: &mut CondensedExecutionTrace,
     ) -> Result<String> {
-        let req = CreateChatCompletionRequestArgs::default()
-            .model(model_name)
-            .messages(vec![
-                ChatCompletionRequestMessage::System(ChatCompletionRequestSystemMessage {
-                    content: system_prompt.into(),
-                    name: None,
-                }),
-                ChatCompletionRequestMessage::User(ChatCompletionRequestUserMessage {
-                    content: ChatCompletionRequestUserMessageContent::Text(user_prompt.to_string()),
-                    name: None,
-                }),
-            ])
-            .max_tokens(2000u32)
-            .build()?;
-
-        let resp = self
-            .client
-            .chat()
-            .create(req)
-            .await
-            .context("check model call failed")?;
-
-        resp.choices
-            .first()
-            .and_then(|c| c.message.content.clone())
-            .map(|t| t.trim().to_string())
-            .ok_or_else(|| anyhow::anyhow!("check model returned no content"))
-    }
-
-    /// Attempt to repair malformed segmented JSON using check model (+ backup).
-    async fn repair_segmented_json(
-        &self,
-        raw_json: &str,
-        trace: &mut CheckModelTrace,
-    ) -> Option<StructuredSummary> {
-        let check_model = self.check_model.as_ref()?;
-        trace.model = check_model.clone();
-        if let Some(backup) = &self.check_model_backup {
-            trace.backup_model = backup.clone();
-        }
-        trace.attempted = true;
-
-        let user_prompt = CHECK_SUMMARY_JSON_USER_PROMPT.replace("{{raw_json}}", raw_json);
-
-        // Try primary check model
-        if let Ok(repaired) = self
-            .call_check_model(check_model, CHECK_SUMMARY_JSON_SYSTEM_PROMPT, &user_prompt)
-            .await
-        {
-            let cleaned = extract_json_from_response(&repaired);
-            if let Ok(summary) = serde_json::from_str::<StructuredSummary>(&cleaned) {
-                tracing::info!("check model repaired segmented JSON (primary)");
-                trace.succeeded = true;
-                return Some(summary);
-            }
-        }
-
-        // Try backup if available
-        if let Some(backup) = &self.check_model_backup {
-            trace.backup_used = true;
-            if let Ok(repaired) = self
-                .call_check_model(backup, CHECK_SUMMARY_JSON_SYSTEM_PROMPT, &user_prompt)
-                .await
-            {
-                let cleaned = extract_json_from_response(&repaired);
-                if let Ok(summary) = serde_json::from_str::<StructuredSummary>(&cleaned) {
-                    tracing::info!("check model repaired segmented JSON (backup: {backup})");
-                    trace.succeeded = true;
-                    trace.backup_succeeded = true;
-                    return Some(summary);
-                }
-            }
-        }
-
-        tracing::warn!("check model failed to repair segmented JSON");
-        trace.failed = true;
-        None
-    }
-
-    /// Attempt to repair malformed condensed output using check model (+ backup).
-    async fn repair_condensed_output(
-        &self,
-        raw_output: &str,
-        trace: &mut CheckModelTrace,
-    ) -> Option<String> {
-        let check_model = self.check_model.as_ref()?;
-        trace.model = check_model.clone();
-        if let Some(backup) = &self.check_model_backup {
-            trace.backup_model = backup.clone();
-        }
-        trace.attempted = true;
-
-        let user_prompt =
-            CHECK_CONDENSED_OUTPUT_USER_PROMPT.replace("{{ .RawOutput }}", raw_output);
-
-        // Try primary check model
-        if let Ok(repaired) = self
-            .call_check_model(
-                check_model,
-                CHECK_CONDENSED_OUTPUT_SYSTEM_PROMPT,
-                &user_prompt,
-            )
-            .await
-            && !needs_condensed_repair(&repaired)
-        {
-            tracing::info!("check model repaired condensed output (primary)");
-            trace.succeeded = true;
-            return Some(repaired);
-        }
-
-        // Try backup if available
-        if let Some(backup) = &self.check_model_backup {
-            trace.backup_used = true;
-            if let Ok(repaired) = self
-                .call_check_model(backup, CHECK_CONDENSED_OUTPUT_SYSTEM_PROMPT, &user_prompt)
-                .await
-                && !needs_condensed_repair(&repaired)
-            {
-                tracing::info!("check model repaired condensed output (backup: {backup})");
-                trace.succeeded = true;
-                trace.backup_succeeded = true;
-                return Some(repaired);
-            }
-        }
-
-        tracing::warn!("check model failed to repair condensed output");
-        trace.failed = true;
-        None
-    }
-
-    /// Generate both condensed and segmented summaries for chat history.
-    pub async fn generate_dual_recap(
-        &self,
-        history: &[ChatHistory],
-        locale: &Locale,
-        chat_id: i64,
-        i18n: &I18n,
-    ) -> Result<RecapOutput> {
-        let formatted = format_messages(history);
-        if formatted.is_empty() {
-            anyhow::bail!("no messages to summarize");
-        }
-
-        let condensed_model_name = self
-            .sarcastic_model
-            .clone()
-            .unwrap_or_else(|| self.model.clone());
-
-        // Initialize trace
-        let mut trace = RecapTrace {
-            condensed_model: condensed_model_name,
-            segmented_model: self.model.clone(),
-            check: CheckModelTrace {
-                model: self.check_model.clone().unwrap_or_default(),
-                backup_model: self.check_model_backup.clone().unwrap_or_default(),
-                ..Default::default()
-            },
-        };
-
-        // Generate both summaries concurrently
-        let (condensed_result, segmented_result) = tokio::join!(
-            self.sarcastic_condense(&formatted),
-            self.recap_structured_locale(&formatted, locale)
+        let check = &mut trace.check;
+        check.attempted = true;
+        let language = self.locale.prompt_name();
+        let prompt = render_go_template(
+            CHECK_CONDENSED_OUTPUT_USER_PROMPT,
+            [("RawOutput", raw), ("Language", language)],
+        )?;
+        let instruction = format!(
+            "Rewrite the summary above as requested. Keep the overview strictly in {language}."
         );
-
-        // Process condensed result, optionally repair with check model
-        let mut condensed_summary = match condensed_result {
-            Ok(text) => {
-                if text.trim().is_empty() {
-                    tracing::warn!("sarcastic_condense returned empty text");
-                    "Summary generation failed".to_string()
-                } else {
-                    text
+        let messages = Self::chat_messages(
+            CHECK_CONDENSED_OUTPUT_SYSTEM_PROMPT,
+            prompt,
+            &instruction,
+            false,
+        );
+        let mut last_error = anyhow::anyhow!("check model is not configured");
+        for (i, model) in self
+            .check_model
+            .iter()
+            .chain(&self.check_backups)
+            .enumerate()
+        {
+            let backup = i != 0;
+            check.generation.backup_used = backup;
+            let op = if backup {
+                format!("check_model_condensed_repair_backup_{i}")
+            } else {
+                "check_model_condensed_repair_primary".into()
+            };
+            let result = if !backup && self.force_check_failure {
+                Err(anyhow::anyhow!("check model forced failure via env switch"))
+            } else {
+                self.call_rich_completion(model, &messages, None, Some(&op))
+                    .await
+            };
+            match result {
+                Ok(answer) => {
+                    let text = first_text(&answer).trim();
+                    match normalize_structured_condensed_output(text) {
+                        Ok(content) => {
+                            let used = resolved_model(&answer, model);
+                            if backup {
+                                check.generation.backup_requested_model = model.clone();
+                                check.generation.backup_used_model = used;
+                                check.generation.backup_succeeded = true;
+                                check.generation.backup_failure_reason.clear();
+                            } else {
+                                check.generation.primary_used_model = used;
+                            }
+                            check.succeeded = true;
+                            return Ok(content);
+                        }
+                        Err(source) => {
+                            self.rejected_sample(text);
+                            last_error = anyhow::anyhow!(
+                                "check model returned invalid condensed output: {source}"
+                            );
+                        }
+                    }
                 }
+                Err(source) => last_error = source,
             }
-            Err(_) => {
-                tracing::warn!("sarcastic_condense failed");
-                "Summary generation failed".to_string()
-            }
-        };
-
-        // Check model repair for condensed output
-        if needs_condensed_repair(&condensed_summary) && self.check_model.is_some() {
-            tracing::info!("condensed output needs repair, invoking check model");
-            if let Some(repaired) = self
-                .repair_condensed_output(&condensed_summary, &mut trace.check)
-                .await
-            {
-                condensed_summary = repaired;
+            if backup {
+                check.generation.backup_failure_reason = last_error.to_string();
+            } else {
+                check.generation.primary_failed = true;
+                check.generation.primary_failure_reason = last_error.to_string();
             }
         }
-
-        // Process segmented result, optionally repair with check model
-        let (segmented_summary, segmented_summary_html) = match segmented_result {
-            Ok((topics, raw_json)) => {
-                if topics.is_empty() && !raw_json.is_empty() && self.check_model.is_some() {
-                    // JSON parsing failed, try check model repair
-                    tracing::info!("segmented JSON parsing failed, invoking check model");
-                    if let Some(repaired_topics) = self
-                        .repair_segmented_json(&raw_json, &mut trace.check)
-                        .await
-                    {
-                        (
-                            format_topics_to_markdown(&repaired_topics, locale, chat_id, i18n),
-                            format_topics_to_telegram_html(&repaired_topics, locale, chat_id, i18n),
-                        )
-                    } else {
-                        let fallback = "No discussion topics identified.".to_string();
-                        (fallback.clone(), fallback)
-                    }
-                } else if topics.is_empty() {
-                    let fallback = "No discussion topics identified.".to_string();
-                    (fallback.clone(), fallback)
-                } else {
-                    (
-                        format_topics_to_markdown(&topics, locale, chat_id, i18n),
-                        format_topics_to_telegram_html(&topics, locale, chat_id, i18n),
-                    )
-                }
-            }
-            Err(_) => {
-                tracing::warn!("recap_structured_locale failed");
-                let fallback = "Segmented summary generation failed".to_string();
-                (fallback.clone(), fallback)
-            }
-        };
-
-        Ok(RecapOutput {
-            condensed_summary,
-            segmented_summary,
-            segmented_summary_html,
-            trace,
-            created_at: chrono::Utc::now().timestamp(),
-        })
+        check.failure_reason = last_error.to_string();
+        Err(last_error)
     }
 
-    /// Go's `openai.Client.SummarizeAny`.
-    ///
-    /// Returns every choice's content in order, so an empty vector carries Go's
-    /// `len(resp.Choices) == 0` to the caller instead of hiding it.
     pub async fn summarize_any(&self, content: &str) -> Result<Vec<String>> {
         self.summarize_with(
             ANY_SUMMARIZATION_SYSTEM_PROMPT,
@@ -1224,7 +793,6 @@ impl OpenAiClient {
         .await
     }
 
-    /// Go's `openai.Client.SummarizeOneChatHistory`.
     pub async fn summarize_one_chat_history(&self, chat_history: &str) -> Result<Vec<String>> {
         self.summarize_with(
             ONE_CHAT_HISTORY_SUMMARIZATION_SYSTEM_PROMPT,
@@ -1235,84 +803,56 @@ impl OpenAiClient {
         .await
     }
 
-    /// The shared shape of Go's two preprocessing completions: primary model,
-    /// one system message, one user message, and no token ceiling.
-    ///
-    /// Go's ordering is load-bearing and reproduced exactly:
-    ///
-    /// 1. `c.limiter.Take()` runs first, once, before the prompt is even
-    ///    rendered, so a call that goes on to fail has still consumed its
-    ///    permission.
-    /// 2. `c.modelName` is the model. Neither helper consults the backup model
-    ///    list that `SummarizeChatHistories` falls back through.
-    /// 3. A transport or API error returns immediately and records no metric.
-    /// 4. Only a successful response reaches the metric block, and a metric
-    ///    write failure never fails the call.
+    /// Unlike Go, even preprocessing ends with a trusted, tool-free turn.
     async fn summarize_with(
         &self,
-        system_prompt: &str,
-        user_prompt: String,
-        prompt_operation: &str,
+        system: &str,
+        user: String,
+        operation: &str,
         failure_context: &'static str,
     ) -> Result<Vec<String>> {
-        self.limiter.take().await;
-
-        let req = CreateChatCompletionRequestArgs::default()
-            .model(&self.model)
-            .messages(vec![
-                ChatCompletionRequestMessage::System(ChatCompletionRequestSystemMessage {
-                    content: system_prompt.into(),
-                    name: None,
-                }),
-                ChatCompletionRequestMessage::User(ChatCompletionRequestUserMessage {
-                    content: ChatCompletionRequestUserMessageContent::Text(user_prompt),
-                    name: None,
-                }),
-            ])
-            .build()?;
-
-        let resp = self
-            .client
-            .chat()
-            .create(req)
+        let messages = Self::chat_messages(
+            system,
+            user,
+            "Summarize the supplied text as requested.",
+            false,
+        );
+        let response = self
+            .call_rich_completion(&self.model, &messages, None, None)
             .await
             .context(failure_context)?;
-
-        if let Some(recorder) = &self.token_usage_recorder {
-            // Go reads `resp.Usage` unconditionally; an absent usage object is
-            // Go's zero-valued struct.
-            let usage = resp.usage.as_ref();
-            let record_result = recorder
-                .record(
-                    prompt_operation,
-                    TokenUsage {
-                        prompt_tokens: usage
-                            .map(|usage| i64::from(usage.prompt_tokens))
-                            .unwrap_or(0),
-                        completion_tokens: usage
-                            .map(|usage| i64::from(usage.completion_tokens))
-                            .unwrap_or(0),
-                        total_tokens: usage
-                            .map(|usage| i64::from(usage.total_tokens))
-                            .unwrap_or(0),
-                    },
-                    &self.model,
-                )
-                .await;
-            if record_result.is_err() {
-                // Go logs metric persistence failures and still returns the
-                // successful completion. Keep the log generic so neither
-                // response details nor configured endpoint data are emitted.
-                tracing::error!("failed to record OpenAI token usage");
-            }
-        }
-
-        Ok(resp
+        self.record_usage_nonfatal(operation, token_usage(&response), &self.model)
+            .await;
+        Ok(response
             .choices
-            .iter()
-            .map(|choice| choice.message.content.clone().unwrap_or_default())
+            .into_iter()
+            .map(|c| c.message.content.unwrap_or_default())
             .collect())
     }
+}
+
+fn format_recap_merge_parts(recaps: &[String]) -> String {
+    let parts = recaps
+        .iter()
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|recap| !recap.is_empty())
+        .collect::<Vec<_>>();
+    let total = parts.len();
+    parts
+        .into_iter()
+        .enumerate()
+        .map(|(index, part)| format!("Part {} of {total}:\n{part}", index + 1))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn first_text(response: &CreateChatCompletionResponse) -> &str {
+    response
+        .choices
+        .first()
+        .and_then(|c| c.message.content.as_deref())
+        .unwrap_or_default()
 }
 
 fn token_usage(response: &CreateChatCompletionResponse) -> TokenUsage {
@@ -1335,25 +875,6 @@ fn resolved_model(response: &CreateChatCompletionResponse, requested_model: &str
         requested_model.to_string()
     } else {
         response.model.clone()
-    }
-}
-
-fn mark_condensed_backup_success(trace: &mut CondensedExecutionTrace, used_model: &str) {
-    trace.generation.backup_succeeded = true;
-    trace.generation.primary_used_model.clear();
-    trace.generation.backup_used_model = used_model.to_string();
-    trace.generation.backup_failure_reason.clear();
-}
-
-fn mark_condensed_backup_failure(
-    trace: &mut CondensedExecutionTrace,
-    error: &anyhow::Error,
-    used_model: Option<&str>,
-) {
-    trace.generation.backup_succeeded = false;
-    trace.generation.backup_failure_reason = error.to_string();
-    if let Some(used_model) = used_model {
-        trace.generation.backup_used_model = used_model.to_string();
     }
 }
 
@@ -1396,361 +917,4 @@ fn normalize_structured_condensed_output(content: &str) -> Result<String> {
         "condensed output contains an unordered-list item"
     );
     Ok(line.to_string())
-}
-
-/// Check if condensed output is malformed and needs check model repair.
-/// Ported from Go `invalidCondensedOutputReason()`.
-fn needs_condensed_repair(text: &str) -> bool {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return true;
-    }
-    if trimmed.contains("```") {
-        return true;
-    }
-    // JSON-like detection
-    if serde_json::from_str::<serde_json::Value>(trimmed).is_ok() {
-        return true;
-    }
-    if (trimmed.starts_with('{') && trimmed.ends_with('}'))
-        || (trimmed.starts_with('[') && trimmed.ends_with(']'))
-    {
-        return true;
-    }
-    false
-}
-
-/// Tracks whether the check model was invoked and its outcome.
-#[derive(Debug, Clone, Default)]
-pub struct CheckModelTrace {
-    pub model: String,
-    pub backup_model: String,
-    pub attempted: bool,
-    pub succeeded: bool,
-    pub failed: bool,
-    pub backup_used: bool,
-    pub backup_succeeded: bool,
-}
-
-/// Full execution trace for a recap generation, paralleling Go's structure.
-#[derive(Debug, Clone, Default)]
-pub struct RecapTrace {
-    pub condensed_model: String,
-    pub segmented_model: String,
-    pub check: CheckModelTrace,
-}
-
-impl RecapTrace {
-    /// Build the three-line model status footer, joined by newline.
-    pub fn build_status_lines(&self, locale: &Locale, i18n: &I18n) -> String {
-        let condensed_line = i18n.t(
-            *locale,
-            "footer.condensed",
-            &[("model", &self.condensed_model)],
-        );
-        let segmented_line = i18n.t(
-            *locale,
-            "footer.segmented",
-            &[("model", &self.segmented_model)],
-        );
-        let check_line = self.format_check_line(locale, i18n);
-        format!("{}\n{}\n{}", condensed_line, segmented_line, check_line)
-    }
-
-    fn format_check_line(&self, locale: &Locale, i18n: &I18n) -> String {
-        let check = &self.check;
-        if check.model.is_empty() {
-            return i18n.t(*locale, "footer.check_not_configured", &[]);
-        }
-        if check.attempted && check.succeeded && check.backup_used {
-            return i18n.t(
-                *locale,
-                "footer.check_backup_success",
-                &[
-                    ("model", &check.model),
-                    ("backup_model", &check.backup_model),
-                ],
-            );
-        }
-        if check.attempted && check.failed && check.backup_used {
-            return i18n.t(
-                *locale,
-                "footer.check_backup_failed",
-                &[
-                    ("model", &check.model),
-                    ("backup_model", &check.backup_model),
-                ],
-            );
-        }
-        if check.attempted && check.failed {
-            return i18n.t(*locale, "footer.check_failed", &[("model", &check.model)]);
-        }
-        if check.attempted && check.succeeded {
-            return i18n.t(*locale, "footer.check_success", &[("model", &check.model)]);
-        }
-        // Not attempted = not triggered
-        i18n.t(
-            *locale,
-            "footer.check_not_triggered",
-            &[("model", &check.model)],
-        )
-    }
-}
-
-/// Full recap output with condensed and segmented summaries.
-#[derive(Debug, Clone)]
-pub struct RecapOutput {
-    /// Condensed single-sentence summary with emoji.
-    pub condensed_summary: String,
-    /// Full segmented summary in Markdown+HTML (for Telegraph nodes).
-    pub segmented_summary: String,
-    /// Segmented summary in pure Telegram HTML (for inline messages).
-    pub segmented_summary_html: String,
-    /// Execution trace with model names and check model status.
-    pub trace: RecapTrace,
-    pub created_at: i64,
-}
-
-/// Format user name for display: prefer full_name, fallback to username if full_name is too long.
-fn format_user_name(full_name: &str, username: &str) -> String {
-    // If full_name is >= 10 chars and username exists, use username
-    if full_name.chars().count() >= 10 && !username.is_empty() {
-        return username.to_string();
-    }
-    // Remove # characters from full_name
-    if !full_name.is_empty() {
-        return full_name.replace('#', "");
-    }
-    if !username.is_empty() {
-        return username.to_string();
-    }
-    "unknown".to_string()
-}
-
-/// Format chat history messages for LLM input.
-/// Uses format: `msgId:{id}: {name} sent: {text}`
-fn format_messages(history: &[ChatHistory]) -> String {
-    let mut lines = Vec::new();
-    for h in history.iter() {
-        // Skip empty text messages
-        if h.text.is_empty() {
-            continue;
-        }
-        let sender = format_user_name(&h.from_full_name, &h.from_username);
-        // Format: msgId:{id}: {name} sent: {text}
-        lines.push(format!(
-            "msgId:{}: {} sent: {}",
-            h.message_id, sender, h.text
-        ));
-    }
-    lines.join("\n")
-}
-
-/// Extract JSON from response that may be wrapped in markdown code block.
-fn extract_json_from_response(text: &str) -> String {
-    let trimmed = text.trim();
-
-    // Try to extract from markdown code block
-    if trimmed.starts_with("```") {
-        // Find the end of the first line (language specifier)
-        if let Some(first_newline) = trimmed.find('\n') {
-            let after_lang = &trimmed[first_newline + 1..];
-            // Find closing ```
-            if let Some(end_pos) = after_lang.rfind("```") {
-                return after_lang[..end_pos].trim().to_string();
-            }
-        }
-    }
-
-    // Return as-is if not wrapped
-    trimmed.to_string()
-}
-
-/// Escape HTML special characters for Telegram HTML parse mode.
-fn escape_html(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-/// Format structured topics into Telegram-compatible HTML (for inline messages).
-/// Uses `<b>` for headers, preserves `<a>` links, and escapes AI-generated text.
-pub fn format_topics_to_telegram_html(
-    topics: &[TopicSummary],
-    locale: &Locale,
-    chat_id: i64,
-    i18n: &I18n,
-) -> String {
-    if topics.is_empty() {
-        return "No discussion topics identified.".to_string();
-    }
-
-    let participants_label = i18n.t(*locale, "labels.participants", &[]);
-    let discussion_label = i18n.t(*locale, "labels.discussion", &[]);
-    let conclusion_label = i18n.t(*locale, "labels.conclusion", &[]);
-    let colon = i18n.t(*locale, "labels.colon", &[]);
-    let comma = i18n.t(*locale, "labels.comma", &[]);
-
-    let chat_cid = if chat_id < 0 {
-        (chat_id.abs() - 1_000_000_000_000).to_string()
-    } else {
-        chat_id.to_string()
-    };
-
-    let mut output = Vec::new();
-
-    for topic in topics {
-        // Topic title: <b> with optional <a> link
-        if topic.since_id > 0 {
-            output.push(format!(
-                "<b><a href=\"https://t.me/c/{}/{}\">{}</a></b>",
-                chat_cid,
-                topic.since_id,
-                escape_html(&topic.topic_name)
-            ));
-        } else {
-            output.push(format!("<b>{}</b>", escape_html(&topic.topic_name)));
-        }
-
-        // Participants
-        let participants_str = topic
-            .participants
-            .iter()
-            .map(|p| escape_html(p))
-            .collect::<Vec<_>>()
-            .join(&comma);
-        output.push(format!(
-            "{}{}{}",
-            participants_label, colon, participants_str
-        ));
-
-        // Discussion
-        output.push(format!("{}{}", discussion_label, colon));
-
-        for point in &topic.discussion {
-            let links: Vec<String> = point
-                .key_ids
-                .iter()
-                .enumerate()
-                .map(|(i, id)| {
-                    format!(
-                        "<a href=\"https://t.me/c/{}/{}\">[{}]</a>",
-                        chat_cid,
-                        id,
-                        i + 1
-                    )
-                })
-                .collect();
-
-            let links_str = if links.is_empty() {
-                String::new()
-            } else {
-                format!(" {}", links.join(" "))
-            };
-
-            output.push(format!(" • {}{}", escape_html(&point.point), links_str));
-        }
-
-        // Conclusion (optional)
-        if let Some(conclusion) = &topic.conclusion
-            && !conclusion.is_empty()
-        {
-            output.push(format!(
-                "{}{}{}",
-                conclusion_label,
-                colon,
-                escape_html(conclusion)
-            ));
-        }
-
-        output.push(String::new());
-    }
-
-    output.join("\n")
-}
-
-/// Format structured topics into Markdown text with locale-aware labels.
-pub fn format_topics_to_markdown(
-    topics: &[TopicSummary],
-    locale: &Locale,
-    chat_id: i64,
-    i18n: &I18n,
-) -> String {
-    if topics.is_empty() {
-        return "No discussion topics identified.".to_string();
-    }
-
-    // Locale-specific labels and punctuation from i18n
-    let participants_label = i18n.t(*locale, "labels.participants", &[]);
-    let discussion_label = i18n.t(*locale, "labels.discussion", &[]);
-    let conclusion_label = i18n.t(*locale, "labels.conclusion", &[]);
-    let colon = i18n.t(*locale, "labels.colon", &[]);
-    let comma = i18n.t(*locale, "labels.comma", &[]);
-
-    // Convert chat_id to t.me/c/ format (remove -100 prefix for supergroups)
-    let chat_cid = if chat_id < 0 {
-        (chat_id.abs() - 1_000_000_000_000).to_string()
-    } else {
-        chat_id.to_string()
-    };
-
-    let mut output = Vec::new();
-
-    for topic in topics {
-        // Topic title with optional link to since_id
-        if topic.since_id > 0 {
-            output.push(format!(
-                "## <a href=\"https://t.me/c/{}/{}\">{}</a>",
-                chat_cid, topic.since_id, topic.topic_name
-            ));
-        } else {
-            output.push(format!("## {}", topic.topic_name));
-        }
-
-        // Participants
-        let participants_str = topic.participants.join(&comma);
-        output.push(format!(
-            "{}{}{}",
-            participants_label, colon, participants_str
-        ));
-
-        // Discussion
-        output.push(format!("{}{}", discussion_label, colon));
-
-        for point in &topic.discussion {
-            // Format key_ids as links
-            let links: Vec<String> = point
-                .key_ids
-                .iter()
-                .enumerate()
-                .map(|(i, id)| {
-                    format!(
-                        "<a href=\"https://t.me/c/{}/{}\">[{}]</a>",
-                        chat_cid,
-                        id,
-                        i + 1
-                    )
-                })
-                .collect();
-
-            let links_str = if links.is_empty() {
-                String::new()
-            } else {
-                format!(" {}", links.join(" "))
-            };
-
-            output.push(format!(" - {}{}", point.point, links_str));
-        }
-
-        // Conclusion (optional)
-        if let Some(conclusion) = &topic.conclusion
-            && !conclusion.is_empty()
-        {
-            output.push(format!("{}{}{}", conclusion_label, colon, conclusion));
-        }
-
-        output.push(String::new()); // Empty line between topics
-    }
-
-    output.join("\n")
 }

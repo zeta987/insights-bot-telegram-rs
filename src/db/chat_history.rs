@@ -1,173 +1,27 @@
-//! `chat_histories` repository.
-//!
-//! Two generations of code share this one physical table. The first half of
-//! this module is the original Rust reader and writer, which stores a message
-//! kind, a media URL, and a `created_at` in Unix *seconds*. The second half is
-//! the Go v1.0.0 parity surface added by the Rich recap parity work, ported
-//! from `internal/models/chathistories/chat_histories.go`; it stores Go's
-//! columns and, like ent, keeps `created_at` and `updated_at` in Unix
-//! *milliseconds*.
-//!
-//! That unit collision on `created_at` is real: the column holds seconds or
-//! milliseconds depending on which generation performed the insert. The parity
-//! read path sidesteps it entirely by measuring Go's window on `chatted_at`.
-//! The still-live legacy reader cannot, because it must see both generations,
-//! so it normalises each row to milliseconds first — see
-//! [`NORMALIZED_MILLIS`].
+//! Telegram history rows use Go's UUID keys and Unix millisecond timestamps.
 
 use anyhow::Result;
-use sqlx::{AnyPool, any::AnyRow};
+use sqlx::any::AnyRow;
+
+mod edits;
+mod media;
+pub use edits::{clear_carried, store_edited, tombstone};
+pub use media::{MediaRow, enrich_media, media_current, media_rows};
 
 use super::{
-    Database, codec,
+    Database, DbBackend, codec,
     models::{
-        CHAT_TYPE_SUPERGROUP, ChatHistory, FROM_PLATFORM_TELEGRAM, MessageKind,
-        NewTelegramChatHistory, TelegramChatHistory,
+        CHAT_TYPE_SUPERGROUP, FROM_PLATFORM_TELEGRAM, NewTelegramChatHistory, TelegramChatHistory,
     },
 };
 
-#[allow(clippy::too_many_arguments)]
-pub async fn insert_message(
-    pool: &AnyPool,
-    chat_id: i64,
-    message_id: i64,
-    from_id: Option<i64>,
-    from_full_name: Option<String>,
-    from_username: Option<String>,
-    kind: MessageKind,
-    text: Option<String>,
-    media_url: Option<String>,
-    created_at: i64,
-) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO chat_histories (chat_id, message_id, from_id, from_full_name, from_username, kind, text, media_url, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-    )
-    .bind(chat_id)
-    .bind(message_id)
-    .bind(from_id)
-    .bind(from_full_name)
-    .bind(from_username)
-    .bind(kind.as_str())
-    .bind(text)
-    .bind(media_url)
-    .bind(created_at)
-    .execute(pool)
-    .await?;
-    Ok(())
-}
-
-#[allow(dead_code)] // Used by integration tests in tests/recap_scope_tests.rs
-pub async fn recent_messages(pool: &AnyPool, chat_id: i64, limit: i64) -> Result<Vec<ChatHistory>> {
-    // Use explicit column selection with COALESCE to handle SQLx Any driver NULL issues.
-    let rows = sqlx::query_as::<_, ChatHistory>(
-        "SELECT id, chat_id, message_id, COALESCE(from_id, 0) as from_id,
-                COALESCE(from_full_name, '') as from_full_name,
-                COALESCE(from_username, '') as from_username,
-                kind,
-                COALESCE(text, '') as text,
-                COALESCE(media_url, '') as media_url,
-                created_at
-         FROM chat_histories WHERE chat_id = $1 ORDER BY created_at DESC LIMIT $2",
-    )
-    .bind(chat_id)
-    .bind(limit)
-    .fetch_all(pool)
-    .await?;
-    Ok(rows)
-}
-
-pub async fn is_recap_enabled(pool: &AnyPool, chat_id: i64) -> Result<bool> {
-    let row: Option<(i64,)> = sqlx::query_as(
-        "SELECT CASE WHEN enabled THEN 1 ELSE 0 END
-         FROM recap_configs
-         WHERE chat_id = $1
-         LIMIT 1",
-    )
-    .bind(chat_id)
-    .fetch_optional(pool)
-    .await?;
-    Ok(row.map(|(enabled,)| enabled != 0).unwrap_or(true))
-}
-
-/// The instant a row was chatted, in Unix milliseconds, for either generation.
-///
-/// A parity row carries a real `chatted_at`; a legacy row carries the migration
-/// default of zero there and keeps its instant in `created_at`, in Unix
-/// *seconds*. Scaling the legacy value puts both generations on one scale, so a
-/// single comparison and a single ordering serve the whole table.
-///
-/// A Telegram message date is never zero, so the sentinel cannot collide with a
-/// genuine parity instant.
-const NORMALIZED_MILLIS: &str =
-    "(CASE WHEN chatted_at <> 0 THEN chatted_at ELSE created_at * 1000 END)";
-
-/// The complete statement [`messages_since_hours`] executes.
-///
-/// The whole query lives here so the unit test below inspects the exact text
-/// that reaches the engine rather than a prefix.
-fn messages_since_query() -> String {
-    format!(
-        "SELECT id, chat_id, message_id, COALESCE(from_id, 0) as from_id,
-                COALESCE(from_full_name, '') as from_full_name,
-                COALESCE(from_username, '') as from_username,
-                kind,
-                COALESCE(text, '') as text,
-                COALESCE(media_url, '') as media_url,
-                created_at
-         FROM chat_histories
-         WHERE chat_id = $1 AND {NORMALIZED_MILLIS} >= $2
-         ORDER BY {NORMALIZED_MILLIS} ASC"
-    )
-}
-
-/// Find chat messages within the specified time duration (hours) before now.
-///
-/// Both generations are visible and interleave chronologically, because each row
-/// is normalised to milliseconds before it is filtered and ordered.
-pub async fn messages_since_hours(
-    pool: &AnyPool,
-    chat_id: i64,
-    hours: i64,
-) -> Result<Vec<ChatHistory>> {
-    let since_millis = chrono::Utc::now().timestamp_millis() - (hours * 3_600_000);
-    let rows = sqlx::query_as::<_, ChatHistory>(&messages_since_query())
-        .bind(chat_id)
-        .bind(since_millis)
-        .fetch_all(pool)
-        .await?;
-    Ok(rows)
-}
-
-/// Update the text of an existing message (for edited-message sync).
-pub async fn update_message_text(
-    pool: &AnyPool,
-    chat_id: i64,
-    message_id: i64,
-    new_text: &str,
-) -> Result<()> {
-    sqlx::query("UPDATE chat_histories SET text = $1 WHERE chat_id = $2 AND message_id = $3")
-        .bind(new_text)
-        .bind(chat_id)
-        .bind(message_id)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// Go v1.0.0 parity surface
-// ---------------------------------------------------------------------------
-
-/// Every Go column, cast to text so the `Any` driver cannot narrow or refuse it.
-///
-/// `text` is the one column the Rust table declares nullable, so it is
-/// coalesced: a row written by the legacy insert may hold SQL `NULL` there,
-/// while Go's model has no null text.
+/// Cast each column to text for the SQLx `Any` driver.
+/// Alias the projected ID so PostgreSQL orders by the numeric source column
+/// instead of the text projection when the query ends in ORDER BY message_id.
 const SELECT_COLUMNS: &str = "SELECT CAST(id AS TEXT), CAST(chat_id AS TEXT),
-        CAST(chat_type AS TEXT), CAST(chat_title AS TEXT), CAST(message_id AS TEXT),
+        CAST(chat_type AS TEXT), CAST(chat_title AS TEXT), CAST(message_id AS TEXT) AS message_id_text,
         CAST(user_id AS TEXT), CAST(username AS TEXT), CAST(full_name AS TEXT),
-        CAST(COALESCE(text, '') AS TEXT),
+        CAST(text AS TEXT),
         CAST(replied_to_message_id AS TEXT), CAST(replied_to_user_id AS TEXT),
         CAST(replied_to_full_name AS TEXT), CAST(replied_to_username AS TEXT),
         CAST(replied_to_text AS TEXT), CAST(replied_to_chat_type AS TEXT),
@@ -175,34 +29,21 @@ const SELECT_COLUMNS: &str = "SELECT CAST(id AS TEXT), CAST(chat_id AS TEXT),
         CAST(created_at AS TEXT), CAST(updated_at AS TEXT)
      FROM chat_histories";
 
-/// The insert both engines run.
-///
-/// `id` is omitted so the Rust-owned integer primary key keeps generating
-/// itself, and no conflict clause is present: Go's create adds a physical row
-/// per call and the table declares no uniqueness over `(chat_id, message_id)`.
-///
-/// `kind` is a Rust-only `NOT NULL` column with no default, so the statement
-/// supplies it. `text` is the correct value for every parity row, because Go
-/// only ever persists a message that yielded text or a caption.
-const INSERT: &str = "INSERT INTO chat_histories
-        (chat_id, chat_type, chat_title, message_id, user_id, username, full_name,
+const INSERT_POSTGRES: &str = "INSERT INTO chat_histories
+        (id, chat_id, chat_type, chat_title, message_id, user_id, username, full_name,
          text, replied_to_message_id, replied_to_user_id, replied_to_full_name,
          replied_to_username, replied_to_text, replied_to_chat_type, chatted_at,
-         embedded, from_platform, created_at, updated_at, kind)
+         embedded, from_platform, created_at, updated_at)
+     VALUES (CAST($1 AS UUID), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+             $14, $15, $16, $17, $18, $19, $20)";
+
+const INSERT_SQLITE: &str = "INSERT INTO chat_histories
+        (id, chat_id, chat_type, chat_title, message_id, user_id, username, full_name,
+         text, replied_to_message_id, replied_to_user_id, replied_to_full_name,
+         replied_to_username, replied_to_text, replied_to_chat_type, chatted_at,
+         embedded, from_platform, created_at, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
              $16, $17, $18, $19, $20)";
-
-/// Rewrite the text of every row matching the chat and message pair.
-///
-/// No `LIMIT` is present: Go's `Update().Where(..).Exec()` touches every
-/// matching row, and physical duplicates of a pair are expected. Only `text` is
-/// assigned, so the actor, the reply snapshot, the chat title and type, the
-/// timestamps, and the forwarding prefix already folded into an older `text`
-/// are all left as they were. `updated_at` is untouched: ent declares it with
-/// `DefaultFunc` only, never `UpdateDefault`, and no Go caller sets it on an
-/// update.
-const UPDATE_TEXT: &str =
-    "UPDATE chat_histories SET text = $1 WHERE chat_id = $2 AND message_id = $3";
 
 /// Remove every history row of a chat.
 const DELETE_BY_CHAT_ID: &str = "DELETE FROM chat_histories WHERE chat_id = $1";
@@ -211,7 +52,7 @@ const DELETE_BY_CHAT_ID: &str = "DELETE FROM chat_histories WHERE chat_id = $1";
 ///
 /// Go rewrites the chat type as well, because only a supergroup upgrade
 /// reaches this path.
-const MIGRATE_CHAT_ID: &str =
+pub(super) const MIGRATE_CHAT_ID: &str =
     "UPDATE chat_histories SET chat_id = $1, chat_type = $2 WHERE chat_id = $3";
 
 /// The complete statement [`find_chatted_after`] executes.
@@ -225,7 +66,7 @@ fn find_chatted_after_query() -> String {
 
 fn decode(row: &AnyRow) -> Result<TelegramChatHistory> {
     Ok(TelegramChatHistory {
-        id: codec::i64_at(row, 0)?,
+        id: codec::text_at(row, 0)?,
         chat_id: codec::i64_at(row, 1)?,
         chat_type: codec::text_at(row, 2)?,
         chat_title: codec::text_at(row, 3)?,
@@ -248,24 +89,237 @@ fn decode(row: &AnyRow) -> Result<TelegramChatHistory> {
     })
 }
 
-/// Persist one chat history row.
-///
-/// A message whose text is exactly empty is skipped without an insert, which is
-/// Go's model-layer guard. Whitespace is not empty and is stored as it arrived.
-///
-/// Every other call adds a row. Go performs no lookup first and the table
-/// carries no uniqueness, so re-delivering the same Telegram message stores it
-/// twice.
+/// Store the already composed text. The composition layer trims whitespace.
 pub async fn save_one(db: &Database, message: &NewTelegramChatHistory) -> Result<()> {
+    save_one_since(db, message, 0).await
+}
+
+fn migration_boundary(message: &NewTelegramChatHistory, since: i64) -> i64 {
+    if message.chat_type == CHAT_TYPE_SUPERGROUP && message.chatted_at > since {
+        since
+    } else {
+        0
+    }
+}
+
+/// Prefer the original message, falling back to live replies when the
+/// original was never stored. An empty string means cleared or ambiguous
+/// content. Only a message with neither source returns None.
+pub async fn retained_text(
+    db: &Database,
+    chat_id: i64,
+    message_id: i64,
+    since: i64,
+) -> Result<Option<String>> {
+    Ok(retained_for_capture(db, chat_id, message_id, since)
+        .await?
+        .map(|held| held.text))
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub(crate) struct RetainedText {
+    text: String,
+    from_quote: bool,
+}
+
+impl RetainedText {
+    /// Existing replies already contain bare text. An original must include
+    /// the exact attribution of the parent supplied with this reply.
+    pub(crate) fn quote_body(&self, prefix: &str) -> &str {
+        if self.from_quote {
+            &self.text
+        } else {
+            self.text.strip_prefix(prefix).unwrap_or_default()
+        }
+    }
+
+    /// Reply snapshots omit attribution. Never reinterpret an original,
+    /// a cleared quote or conflicting quotes as a body awaiting a prefix.
+    pub(crate) fn history_text(&self, prefix: &str) -> String {
+        if self.from_quote && !self.text.is_empty() {
+            format!("{prefix}{}", self.text)
+        } else {
+            self.text.clone()
+        }
+    }
+}
+
+pub(crate) async fn retained_for_capture(
+    db: &Database,
+    chat_id: i64,
+    message_id: i64,
+    since: i64,
+) -> Result<Option<RetainedText>> {
+    let _guard = db.lock_histories().await;
+    retained_text_locked(db, chat_id, message_id, since).await
+}
+
+async fn retained_text_locked(
+    db: &Database,
+    chat_id: i64,
+    message_id: i64,
+    since: i64,
+) -> Result<Option<RetainedText>> {
+    // Look up both sources in one pass. Two distinct values of the best
+    // available source prove ambiguity. A lower-ranked reply cannot
+    // override an original, including a tombstone.
+    let texts: Vec<(i32, String)> = sqlx::query_as(
+        "SELECT DISTINCT CASE WHEN message_id = $1 THEN 0 ELSE 1 END AS source_rank,
+                CAST(CASE WHEN message_id = $1 THEN text ELSE replied_to_text END AS TEXT)
+         FROM chat_histories
+         WHERE chat_id = $2 AND ($3 <= 0 OR chatted_at > $3)
+           AND (message_id = $1 OR ($1 <> 0 AND replied_to_message_id = $1 AND text <> ''))
+         ORDER BY source_rank LIMIT 2",
+    )
+    .bind(message_id)
+    .bind(chat_id)
+    .bind(since)
+    .fetch_all(&db.pool)
+    .await?;
+    let mut values = texts.into_iter();
+    let Some((rank, value)) = values.next() else {
+        return Ok(None);
+    };
+    Ok(Some(RetainedText {
+        from_quote: rank == 1,
+        text: if values.next().is_some_and(|(other, _)| other == rank) {
+            String::new()
+        } else {
+            value
+        },
+    }))
+}
+
+/// Recheck the caller's pre-composition reads under the insert lock. Two
+/// edits can share a timestamp, so compare the actual content instead.
+pub async fn save_if_current(
+    db: &Database,
+    message: &NewTelegramChatHistory,
+    since: i64,
+    expected_text: Option<&str>,
+    expected_quote: Option<&str>,
+) -> Result<Option<MediaRow>> {
+    if message.text.is_empty() || expected_text.is_some_and(|text| text != message.text) {
+        return Ok(None);
+    }
+    let _guard = db.lock_histories().await;
+    let current = retained_text_locked(
+        db,
+        message.chat_id,
+        message.message_id,
+        migration_boundary(message, since),
+    )
+    .await?;
+    if current.as_ref().map(|held| held.text.as_str()) != expected_text {
+        return Ok(None);
+    }
+    insert_with_quote_locked(db, message, expected_quote, "").await
+}
+
+pub(crate) async fn save_capture_if_current(
+    db: &Database,
+    message: &NewTelegramChatHistory,
+    since: i64,
+    expected: Option<&RetainedText>,
+    prefix: &str,
+    expected_quote: Option<&str>,
+    quote_prefix: &str,
+) -> Result<Option<MediaRow>> {
+    if message.text.is_empty()
+        || expected.is_some_and(|held| held.history_text(prefix) != message.text)
+    {
+        return Ok(None);
+    }
+    let _guard = db.lock_histories().await;
+    let current = retained_text_locked(
+        db,
+        message.chat_id,
+        message.message_id,
+        migration_boundary(message, since),
+    )
+    .await?;
+    if current.as_ref() != expected {
+        return Ok(None);
+    }
+    insert_with_quote_locked(db, message, expected_quote, quote_prefix).await
+}
+
+async fn insert_with_quote_locked(
+    db: &Database,
+    message: &NewTelegramChatHistory,
+    expected_quote: Option<&str>,
+    quote_prefix: &str,
+) -> Result<Option<MediaRow>> {
+    let mut reply_text = message.replied_to_text.as_str();
+    if message.replied_to_message_id != 0 && !reply_text.is_empty() {
+        // A quote lacks the original send time. Always consider both sides
+        // of a migration, including any older tombstones.
+        // The original may have arrived during composition. Compare the same
+        // bare body, with its attribution checked whenever an original exists.
+        let quote =
+            retained_text_locked(db, message.chat_id, message.replied_to_message_id, 0).await?;
+        let current = quote.as_ref().map(|held| held.quote_body(quote_prefix));
+        if current != expected_quote || current == Some("") {
+            reply_text = "";
+        }
+    }
+    insert_locked(db, message, reply_text).await
+}
+
+/// Keep physical duplicates, but never replay cleared text into a new row.
+/// A known migration can distinguish a new supergroup message from a
+/// tombstone carried over from the basic group. Quotes have no such proof.
+pub async fn save_one_since(
+    db: &Database,
+    message: &NewTelegramChatHistory,
+    since: i64,
+) -> Result<()> {
     if message.text.is_empty() {
         return Ok(());
     }
 
-    // One instant for both stamps: ent seeds each with the same `DefaultFunc`
-    // during a create, and nothing ever advances `updated_at` afterwards.
-    let now = codec::now_unix_millis();
+    let _guard = db.lock_histories().await;
+    let cleared = sqlx::query(
+        "SELECT CAST(EXISTS(
+            SELECT 1 FROM chat_histories WHERE chat_id = $1 AND message_id = $2
+            AND text = '' AND ($3 <= 0 OR chatted_at > $3)
+         ) AS TEXT), CAST(EXISTS(
+            SELECT 1 FROM chat_histories WHERE chat_id = $1 AND message_id = $4
+            AND $4 <> 0 AND text = ''
+         ) AS TEXT)",
+    )
+    .bind(message.chat_id)
+    .bind(message.message_id)
+    .bind(migration_boundary(message, since))
+    .bind(message.replied_to_message_id)
+    .fetch_one(&db.pool)
+    .await?;
+    if codec::bool_at(&cleared, 0)? {
+        return Ok(());
+    }
+    let reply_text = if codec::bool_at(&cleared, 1)? {
+        ""
+    } else {
+        message.replied_to_text.as_str()
+    };
+    insert_locked(db, message, reply_text).await?;
+    Ok(())
+}
 
-    sqlx::query(INSERT)
+async fn insert_locked(
+    db: &Database,
+    message: &NewTelegramChatHistory,
+    reply_text: &str,
+) -> Result<Option<MediaRow>> {
+    let id = codec::new_identifier();
+    let now = codec::now_unix_millis();
+    let insert = match db.backend {
+        DbBackend::Postgres => INSERT_POSTGRES,
+        DbBackend::Sqlite => INSERT_SQLITE,
+    };
+
+    let result = sqlx::query(insert)
+        .bind(&id)
         .bind(message.chat_id)
         .bind(&message.chat_type)
         .bind(&message.chat_title)
@@ -278,32 +332,33 @@ pub async fn save_one(db: &Database, message: &NewTelegramChatHistory) -> Result
         .bind(message.replied_to_user_id)
         .bind(&message.replied_to_full_name)
         .bind(&message.replied_to_username)
-        .bind(&message.replied_to_text)
+        .bind(reply_text)
         .bind(&message.replied_to_chat_type)
         .bind(message.chatted_at)
         .bind(false)
         .bind(FROM_PLATFORM_TELEGRAM)
         .bind(now)
         .bind(now)
-        .bind(MessageKind::Text.as_str())
         .execute(&db.pool)
         .await?;
-    Ok(())
+    Ok((result.rows_affected() == 1).then(|| MediaRow {
+        id,
+        chat_id: message.chat_id,
+        message_id: message.message_id,
+        chatted_at: message.chatted_at,
+        updated_at: now,
+        text: message.text.clone(),
+    }))
 }
 
-/// Rewrite the text of every row matching the chat and message pair.
+/// An unprefixed edit without a migration boundary.
 pub async fn update_one_text(
     db: &Database,
     chat_id: i64,
     message_id: i64,
     text: &str,
 ) -> Result<()> {
-    sqlx::query(UPDATE_TEXT)
-        .bind(text)
-        .bind(chat_id)
-        .bind(message_id)
-        .execute(&db.pool)
-        .await?;
+    store_edited(db, chat_id, message_id, text, text, 0).await?;
     Ok(())
 }
 
@@ -327,19 +382,76 @@ pub async fn find_chatted_after(
 
 /// Every row of a chat chatted within `before` of now.
 ///
-/// This is Go's `FindChatHistoriesByTimeBefore`, which the one, six, eight, and
-/// twelve hour helpers all delegate to.
+/// The cutoff uses the same millisecond scale as Go's `FindRecapWindow`.
 pub async fn find_by_time_before(
     db: &Database,
     chat_id: i64,
     before: chrono::Duration,
 ) -> Result<Vec<TelegramChatHistory>> {
-    let cutoff = codec::now_unix_millis() - before.num_milliseconds();
-    find_chatted_after(db, chat_id, cutoff).await
+    Ok(find_recap_window(db, chat_id, before).await?.histories)
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RecapWindow {
+    pub histories: Vec<TelegramChatHistory>,
+    /// Unix milliseconds before the query. A zero snapshot disables reuse.
+    pub snapshot_at: i64,
+    /// IDs omitted by the Telegram verifier, distinct from stored tombstones.
+    pub dropped_message_ids: Vec<i64>,
+}
+
+impl RecapWindow {
+    /// A log cannot claim coverage of a message omitted from its prompt.
+    pub fn reusable_range(&self) -> (i64, i64) {
+        let Some(first) = self.histories.first() else {
+            return (0, 0);
+        };
+        let range = self
+            .histories
+            .iter()
+            .map(|h| h.message_id)
+            .fold((first.message_id, first.message_id), |(a, b), id| {
+                (a.min(id), b.max(id))
+            });
+        if self
+            .dropped_message_ids
+            .iter()
+            .any(|id| (range.0..=range.1).contains(id))
+        {
+            (0, 0)
+        } else {
+            range
+        }
+    }
+}
+
+/// Every later write stamps and commits under this same lock. A write the
+/// query misses therefore cannot predate the snapshot used for recap reuse.
+pub async fn find_recap_window(
+    db: &Database,
+    chat_id: i64,
+    before: chrono::Duration,
+) -> Result<RecapWindow> {
+    let _guard = db.lock_histories().await;
+    let snapshot_at = codec::now_unix_millis();
+    let rows = sqlx::query(&format!(
+        "{SELECT_COLUMNS} WHERE chat_id = $1 AND chatted_at > $2
+         AND text <> '' ORDER BY message_id ASC"
+    ))
+    .bind(chat_id)
+    .bind(snapshot_at.saturating_sub(before.num_milliseconds()))
+    .fetch_all(&db.pool)
+    .await?;
+    Ok(RecapWindow {
+        histories: rows.iter().map(decode).collect::<Result<_>>()?,
+        snapshot_at,
+        dropped_message_ids: Vec::new(),
+    })
 }
 
 /// Remove every history row of a chat.
 pub async fn delete_all_by_chat_id(db: &Database, chat_id: i64) -> Result<()> {
+    let _guard = db.lock_histories().await;
     sqlx::query(DELETE_BY_CHAT_ID)
         .bind(chat_id)
         .execute(&db.pool)
@@ -349,6 +461,7 @@ pub async fn delete_all_by_chat_id(db: &Database, chat_id: i64) -> Result<()> {
 
 /// Move every history row onto the new chat identifier, forcing `supergroup`.
 pub async fn migrate_chat_id(db: &Database, from_chat_id: i64, to_chat_id: i64) -> Result<()> {
+    let _guard = db.lock_histories().await;
     sqlx::query(MIGRATE_CHAT_ID)
         .bind(to_chat_id)
         .bind(CHAT_TYPE_SUPERGROUP)
@@ -361,8 +474,8 @@ pub async fn migrate_chat_id(db: &Database, from_chat_id: i64, to_chat_id: i64) 
 #[cfg(test)]
 mod tests {
     use super::{
-        DELETE_BY_CHAT_ID, INSERT, MIGRATE_CHAT_ID, UPDATE_TEXT, find_chatted_after_query,
-        messages_since_query,
+        DELETE_BY_CHAT_ID, INSERT_POSTGRES, INSERT_SQLITE, MIGRATE_CHAT_ID, edits::UPDATE_TEXT,
+        find_chatted_after_query,
     };
 
     /// The highest `$n` placeholder a static statement uses.
@@ -374,26 +487,40 @@ mod tests {
 
     #[test]
     fn the_insert_permits_a_physical_duplicate() {
-        let upper = INSERT.to_ascii_uppercase();
-        for forbidden in ["ON CONFLICT", "ON DUPLICATE", "OR REPLACE", "OR IGNORE"] {
-            assert!(
-                !upper.contains(forbidden),
-                "Go's create adds a row per call: {INSERT}"
-            );
+        for insert in [INSERT_POSTGRES, INSERT_SQLITE] {
+            let upper = insert.to_ascii_uppercase();
+            for forbidden in ["ON CONFLICT", "ON DUPLICATE", "OR REPLACE", "OR IGNORE"] {
+                assert!(
+                    !upper.contains(forbidden),
+                    "Go's create adds a row per call: {insert}"
+                );
+            }
+            assert_eq!(placeholder_count(insert), 20);
         }
-        assert_eq!(placeholder_count(INSERT), 20);
     }
 
     #[test]
-    fn the_insert_leaves_the_rust_owned_integer_key_to_the_engine() {
-        assert!(
-            !INSERT.contains("(id,"),
-            "the primary key generates itself: {INSERT}"
-        );
+    fn the_insert_binds_a_uuid_and_omits_rust_only_columns() {
+        // D3 replaces the auto-generated integer key with Go's explicit UUID.
+        for insert in [INSERT_POSTGRES, INSERT_SQLITE] {
+            assert!(insert.contains("(id,"));
+            for column in [
+                "kind",
+                "from_id",
+                "from_full_name",
+                "from_username",
+                "media_url",
+            ] {
+                assert!(!insert.contains(column), "unexpected {column}: {insert}");
+            }
+        }
+        assert!(INSERT_POSTGRES.contains("VALUES (CAST($1 AS UUID),"));
+        assert!(INSERT_SQLITE.contains("VALUES ($1,"));
+        assert!(!INSERT_SQLITE.contains("AS UUID"));
     }
 
     #[test]
-    fn the_text_update_assigns_only_the_text_and_bounds_nothing() {
+    fn the_text_update_rewrites_every_live_duplicate_after_the_migration_boundary() {
         let upper = UPDATE_TEXT.to_ascii_uppercase();
         assert!(upper.contains("SET TEXT = $1"));
         assert!(
@@ -410,7 +537,9 @@ mod tests {
             1,
             "no other column may be assigned: {UPDATE_TEXT}"
         );
-        assert_eq!(placeholder_count(UPDATE_TEXT), 3);
+        assert!(upper.contains("TEXT <> ''"));
+        assert!(upper.contains("CHATTED_AT > $4"));
+        assert_eq!(placeholder_count(UPDATE_TEXT), 4);
     }
 
     #[test]
@@ -463,39 +592,18 @@ mod tests {
     }
 
     #[test]
-    fn the_legacy_window_normalizes_both_generations_to_milliseconds() {
-        let query = messages_since_query();
-        let upper = query.to_ascii_uppercase();
-
-        // The comparison and the ordering must use the same expression, or the
-        // two generations would interleave incorrectly.
-        assert_eq!(
-            upper
-                .matches("CASE WHEN CHATTED_AT <> 0 THEN CHATTED_AT ELSE CREATED_AT * 1000 END")
-                .count(),
-            2,
-            "one normalisation for the filter and one for the order: {query}"
-        );
-        assert!(
-            upper.contains("END) >= $2"),
-            "the window is inclusive: {query}"
-        );
-        assert!(
-            upper.contains("END) ASC"),
-            "chronological across both: {query}"
-        );
-
-        // A bare comparison on either raw column would reintroduce the unit
-        // collision this expression exists to remove.
-        let clauses = upper
-            .split("FROM CHAT_HISTORIES")
-            .nth(1)
-            .expect("the statement names its table")
-            .to_owned();
-        assert!(!clauses.contains("CREATED_AT >="));
+    fn the_window_never_substitutes_creation_time_for_chat_time() {
+        // D3 and D4 retire the mixed-unit reader. A zero chatted_at must
+        // never bring an old message into a window through its created_at.
+        let query = find_chatted_after_query().to_ascii_uppercase();
+        let (_, clauses) = query.split_once("FROM CHAT_HISTORIES").unwrap();
+        assert!(!clauses.contains("CASE"));
+        assert!(!clauses.contains("COALESCE"));
+        assert!(!clauses.contains("CREATED_AT"));
         assert!(!clauses.contains("CHATTED_AT >="));
-        assert!(!clauses.contains("BY CREATED_AT"));
         assert!(!clauses.contains("BY CHATTED_AT"));
+        assert!(clauses.contains("WHERE CHAT_ID = $1 AND CHATTED_AT > $2"));
+        assert!(clauses.ends_with("ORDER BY MESSAGE_ID ASC"));
     }
 
     #[test]

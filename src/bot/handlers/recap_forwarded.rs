@@ -1,4 +1,4 @@
-//! Go v1.0.0 private-forwarded recap command orchestration.
+//! Private-forwarded recap commands from Go 91184ab.
 
 use std::sync::Arc;
 
@@ -10,6 +10,7 @@ use tracing::{error, info, warn};
 
 use crate::{
     bot::{context::AppContext, handlers::recap_manual::actor_display_name},
+    redis::recap_state::ForwardedBoundary,
     services::{
         message_capture::PrivateForwardedReplayChatHistory,
         recap_delivery::{RecapDeliveryConfig, TelegramRecapSender, send_rich_recap_parts},
@@ -21,14 +22,64 @@ use crate::{
     },
 };
 
-const PRIVATE_ONLY_MESSAGE: &str = "该命令当前只能在私聊中使用哦！";
-const START_MESSAGE: &str = "没问题，请将你需要总结的消息在 2 小时内发给我吧。发送完毕后可以通过发送 /recap_forwarded 给我来开始总结哦！";
-const WAITING_MESSAGE: &str = "正在为已经接收到的聊天记录生成回顾，请稍等...";
-const INSUFFICIENT_MESSAGE: &str =
-    "目前收到的聊天记录不足 5 条哦，要再多发送给我一些之后之后再试试吗？";
-const GENERATION_FAILURE_MESSAGE: &str = "聊天记录回顾生成失败，请稍后再试！";
-const DELIVERY_FAILURE_MESSAGE: &str = "聊天记录回顾发送失败，请稍后再试！";
-const COMPLETION_MESSAGE: &str = "总结完成，如果你觉得不满意，可以再次发送 /recap_forwarded 重新生成哦！如果觉得满意，并且希望进行其他的总结操作，可以在开始前发送 /cancel 来清空当前已经接收到的消息，如果不进行操作，缓存的消息将会在 2 小时后被自动清理。";
+/// Return None for stale commands. A pending command may retry its own
+/// mutation, but must block collection and delivery until both writes finish.
+pub(super) async fn change_forwarded_session(
+    context: &AppContext,
+    message: &Message,
+    user_id: i64,
+    start: bool,
+) -> anyhow::Result<Option<bool>> {
+    let mut access = context.access.write(user_id).await;
+    let boundary = ForwardedBoundary {
+        date: message.date.timestamp(),
+        update_id: context.update_id,
+        message_id: i64::from(message.id.0),
+        active: start,
+        pending: true,
+    };
+    // A group cancellation and private start have unrelated message IDs.
+    // Direct handler calls have no update envelope or ordering guarantee.
+    let ordered = context.update_id != 0;
+    if ordered
+        && let Some(previous) = access.journal.forwarded
+        && (boundary.date, boundary.update_id) <= (previous.date, previous.update_id)
+        && boundary != previous
+    {
+        return Ok(None);
+    }
+
+    // Redis may have committed even if the response is lost. Revoke all
+    // in-flight work before touching the session and retain pending on error.
+    access.invalidate();
+    let store = context.recap_state.as_deref();
+    if ordered {
+        access.journal.forwarded = Some(boundary);
+        access.persist(store, user_id).await?;
+    }
+    let state =
+        store.ok_or_else(|| anyhow::anyhow!("forwarded recap state store is unavailable"))?;
+    let changed = if start {
+        state.start_forwarded(user_id).await?;
+        true
+    } else {
+        state.cancel_forwarded(user_id).await?
+    };
+    if changed {
+        access.batch_cleared();
+    }
+    if ordered {
+        access.journal.forwarded = Some(ForwardedBoundary {
+            pending: false,
+            ..boundary
+        });
+        if let Err(error) = access.persist(store, user_id).await {
+            access.journal.forwarded = Some(boundary);
+            return Err(error);
+        }
+    }
+    Ok(Some(changed))
+}
 
 /// Open or restart the caller's two-hour forwarded-message session.
 pub async fn handle_recap_forwarded_start(
@@ -36,26 +87,45 @@ pub async fn handle_recap_forwarded_start(
     message: Message,
     context: Arc<AppContext>,
 ) -> ResponseResult<()> {
+    let locale = context
+        .locale_for(&message.chat, message.from.as_ref())
+        .await;
     if !message.chat.is_private() {
-        send_best_effort(&bot, message.chat.id, PRIVATE_ONLY_MESSAGE, None).await;
+        let text = context.i18n.t(
+            locale,
+            "commands.groups.recap.commands.recapForwardedStart.privateOnly",
+            &[],
+        );
+        send_best_effort(&bot, message.chat.id, &text, None).await;
         return Ok(());
     }
+    let unexpected = context.i18n.t(locale, "system.errors.unexpected", &[]);
     let Some(user_id) = message.from.as_ref().and_then(telegram_user_id) else {
-        send_best_effort(&bot, message.chat.id, "发生了一些错误，请稍后再试", None).await;
+        send_best_effort(&bot, message.chat.id, &unexpected, None).await;
         return Ok(());
     };
-    let Some(state) = context.recap_state.as_deref() else {
-        error!("forwarded recap state store is unavailable");
-        send_best_effort(&bot, message.chat.id, "发生了一些错误，请稍后再试", None).await;
-        return Ok(());
-    };
-    if let Err(source) = state.start_forwarded(user_id).await {
-        error!(?source, "failed to start forwarded recap session");
-        send_best_effort(&bot, message.chat.id, "发生了一些错误，请稍后再试", None).await;
-        return Ok(());
+    match change_forwarded_session(&context, &message, user_id, true).await {
+        Ok(None) => return Ok(()),
+        Ok(Some(_)) => {}
+        Err(source) => {
+            error!(?source, "failed to start forwarded recap session");
+            if context.update_id != 0 {
+                context
+                    .retry_update
+                    .store(true, std::sync::atomic::Ordering::Release);
+            } else {
+                send_best_effort(&bot, message.chat.id, &unexpected, None).await;
+            }
+            return Ok(());
+        }
     }
 
-    send_best_effort(&bot, message.chat.id, START_MESSAGE, Some(message.id)).await;
+    let text = context.i18n.t(
+        locale,
+        "commands.groups.recap.commands.recapForwardedStart.started",
+        &[],
+    );
+    send_best_effort(&bot, message.chat.id, &text, Some(message.id)).await;
     Ok(())
 }
 
@@ -65,69 +135,111 @@ pub async fn handle_recap_forwarded(
     message: Message,
     context: Arc<AppContext>,
 ) -> ResponseResult<()> {
+    let locale = context
+        .locale_for(&message.chat, message.from.as_ref())
+        .await;
     if !message.chat.is_private() {
-        send_best_effort(&bot, message.chat.id, PRIVATE_ONLY_MESSAGE, None).await;
+        let text = context.i18n.t(
+            locale,
+            "commands.groups.recap.commands.recapForwarded.privateOnly",
+            &[],
+        );
+        send_best_effort(&bot, message.chat.id, &text, None).await;
         return Ok(());
     }
+    let failure = context.i18n.t(
+        locale,
+        "commands.groups.recap.commands.recapForwarded.failed",
+        &[],
+    );
     let Some(user_id) = message.from.as_ref().and_then(telegram_user_id) else {
-        send_best_effort(
-            &bot,
-            message.chat.id,
-            GENERATION_FAILURE_MESSAGE,
-            Some(message.id),
-        )
-        .await;
+        send_best_effort(&bot, message.chat.id, &failure, Some(message.id)).await;
         return Ok(());
     };
 
-    let waiting = send_best_effort(&bot, ChatId(user_id), WAITING_MESSAGE, None).await;
+    let access = context.access.forwarded(&context.db, user_id).await;
+    // The background job may first run after a later command has replaced
+    // the batch. Check this command against the very snapshot it will use.
+    if context.update_id != 0
+        && !access.read().await.is_ok_and(|guard| {
+            guard.accepts_batch_message(
+                message.date.timestamp(),
+                i64::from(message.id.0),
+                context.update_id,
+            )
+        })
+    {
+        return Ok(());
+    }
+    let text = context.i18n.t(
+        locale,
+        "commands.groups.recap.commands.recapForwarded.generating",
+        &[],
+    );
+    let waiting = send_best_effort(&bot, ChatId(user_id), &text, None).await;
     let Some(state) = context.recap_state.as_deref() else {
         error!("forwarded recap state store is unavailable");
-        send_best_effort(
-            &bot,
-            message.chat.id,
-            GENERATION_FAILURE_MESSAGE,
-            Some(message.id),
-        )
-        .await;
+        send_best_effort(&bot, message.chat.id, &failure, Some(message.id)).await;
         return Ok(());
     };
-    let serialized = match state.forwarded_batch(user_id).await {
+    let Ok(guard) = access.read().await else {
+        if let Some(waiting) = waiting {
+            let _ = bot.delete_message(ChatId(user_id), waiting.id).await;
+        }
+        return Ok(());
+    };
+    // A Go-era batch can outlive its control. Its existence alone must
+    // never authorize sending private text to either model.
+    let batch = match state.forwarded_active(user_id).await {
+        Ok(true) => state.forwarded_batch(user_id).await,
+        Ok(false) => Ok(Vec::new()),
+        Err(error) => Err(error),
+    };
+    let serialized = match batch {
         Ok(serialized) => serialized,
         Err(source) => {
+            drop(guard);
             error!(?source, "failed to read forwarded recap batch");
-            send_best_effort(
-                &bot,
-                message.chat.id,
-                GENERATION_FAILURE_MESSAGE,
-                Some(message.id),
-            )
-            .await;
+            send_best_effort(&bot, message.chat.id, &failure, Some(message.id)).await;
             return Ok(());
         }
     };
     let mut histories = Vec::with_capacity(serialized.len());
     for json in serialized {
         match serde_json::from_str::<PrivateForwardedReplayChatHistory>(&json) {
-            Ok(history) => histories.push(history),
+            Ok(history) if guard.message_visible(history.message_id) => histories.push(history),
+            Ok(_) => {}
             Err(source) => {
+                drop(guard);
                 error!(?source, "failed to decode forwarded recap history");
-                send_best_effort(
-                    &bot,
-                    message.chat.id,
-                    GENERATION_FAILURE_MESSAGE,
-                    Some(message.id),
-                )
-                .await;
+                send_best_effort(&bot, message.chat.id, &failure, Some(message.id)).await;
                 return Ok(());
             }
         }
     }
+    let ids: Vec<_> = histories.iter().map(|row| row.message_id).collect();
+    let Ok(stamps) = state.edit_stamps(user_id, &ids).await else {
+        drop(guard);
+        warn!("failed to check private edit receipts");
+        send_best_effort(&bot, message.chat.id, &failure, Some(message.id)).await;
+        return Ok(());
+    };
+    let mut stamps = stamps.into_iter();
+    histories.retain(|_| {
+        stamps
+            .next()
+            .is_some_and(|receipt| receipt.is_none_or(|s| !s.pending && !s.removed))
+    });
+    drop(guard);
     if histories.len() < 5 {
         send_best_effort(
             &bot,
             message.chat.id,
-            INSUFFICIENT_MESSAGE,
+            &context.i18n.t(
+                locale,
+                "commands.groups.recap.commands.recapForwarded.notEnoughMessages",
+                &[],
+            ),
             Some(message.id),
         )
         .await;
@@ -139,19 +251,13 @@ pub async fn handle_recap_forwarded(
         context.openai.clone(),
         &context.config.recap_openai,
     ) {
-        Ok(generation) => generation,
+        Ok(generation) => generation.with_access(access.clone()).with_locale(locale),
         Err(source) => {
             error!(
                 ?source,
                 "failed to construct forwarded recap generation service"
             );
-            send_best_effort(
-                &bot,
-                message.chat.id,
-                GENERATION_FAILURE_MESSAGE,
-                Some(message.id),
-            )
-            .await;
+            send_best_effort(&bot, message.chat.id, &failure, Some(message.id)).await;
             return Ok(());
         }
     };
@@ -161,14 +267,14 @@ pub async fn handle_recap_forwarded(
     {
         Ok(detailed) => detailed,
         Err(source) => {
+            if access.read().await.is_err() {
+                if let Some(waiting) = waiting {
+                    let _ = bot.delete_message(ChatId(user_id), waiting.id).await;
+                }
+                return Ok(());
+            }
             error!(error = ?source.source, "forwarded recap detailed generation failed");
-            send_best_effort(
-                &bot,
-                message.chat.id,
-                GENERATION_FAILURE_MESSAGE,
-                Some(message.id),
-            )
-            .await;
+            send_best_effort(&bot, message.chat.id, &failure, Some(message.id)).await;
             return Ok(());
         }
     };
@@ -178,13 +284,7 @@ pub async fn handle_recap_forwarded(
         .filter(|summary| !summary.is_empty())
         .collect::<Vec<_>>();
     if summaries.is_empty() {
-        send_best_effort(
-            &bot,
-            message.chat.id,
-            GENERATION_FAILURE_MESSAGE,
-            Some(message.id),
-        )
-        .await;
+        send_best_effort(&bot, message.chat.id, &failure, Some(message.id)).await;
         return Ok(());
     }
 
@@ -203,22 +303,21 @@ pub async fn handle_recap_forwarded(
         .generate_condensed_from_text(user_id, &source_history)
         .await
     {
-        Ok(result) => {
-            let content = result.content.trim().to_owned();
-            let content = if content.is_empty() {
-                fallback_condensed_summary(&summaries, "轉發訊息的聊天回顧")
-            } else {
-                content
-            };
-            (content, result.trace)
-        }
+        Ok(result) => (result.content.trim().to_owned(), result.trace),
         Err(source) => {
             warn!(error = ?source.source, "forwarded recap condensed generation failed");
-            (
-                fallback_condensed_summary(&summaries, "轉發訊息的聊天回顧"),
-                source.trace,
-            )
+            (String::new(), source.trace)
         }
+    };
+    let condensed_summary = if condensed_summary.is_empty() {
+        let fallback = context.i18n.t(
+            locale,
+            "commands.groups.recap.commands.recapForwarded.fallbackCondensed",
+            &[],
+        );
+        fallback_condensed_summary(&summaries, &fallback)
+    } else {
+        condensed_summary
     };
     let from = message
         .from
@@ -230,7 +329,12 @@ pub async fn handle_recap_forwarded(
         from.username.as_deref().unwrap_or_default(),
     );
     let visible_summary = build_rich_recap_summary(&RichRecapSummaryConfig {
-        title: "轉發訊息",
+        locale: crate::services::rich_recap::RecapLocale::new(&context.i18n, locale),
+        title: &context.i18n.t(
+            locale,
+            "commands.groups.recap.commands.recapForwarded.title",
+            &[],
+        ),
         initiator_name: &initiator_name,
         initiator_user_id: user_id,
         condensed_summary: &condensed_summary,
@@ -240,7 +344,8 @@ pub async fn handle_recap_forwarded(
     });
     let parts = compose_rich_recap_messages(&visible_summary, &summaries);
     let sender =
-        TelegramRecapSender::new(context.raw_telegram_http.clone(), &context.config.telegram);
+        TelegramRecapSender::new(context.raw_telegram_http.clone(), &context.config.telegram)
+            .with_manual_access(access.clone(), user_id);
     let delivery = send_rich_recap_parts(
         &sender,
         RecapDeliveryConfig {
@@ -269,18 +374,30 @@ pub async fn handle_recap_forwarded(
     {
         warn!(?source, "failed to delete forwarded recap waiting message");
     }
+    if access.read().await.is_err() {
+        return Ok(());
+    }
     if delivery.is_err() {
         send_best_effort(
             &bot,
             message.chat.id,
-            DELIVERY_FAILURE_MESSAGE,
+            &context.i18n.t(
+                locale,
+                "commands.groups.recap.commands.recapForwarded.sendFailed",
+                &[],
+            ),
             Some(message.id),
         )
         .await;
         return Ok(());
     }
 
-    send_best_effort(&bot, message.chat.id, COMPLETION_MESSAGE, Some(message.id)).await;
+    let completion = context.i18n.t(
+        locale,
+        "commands.groups.recap.commands.recapForwarded.completed",
+        &[],
+    );
+    send_best_effort(&bot, message.chat.id, &completion, Some(message.id)).await;
     Ok(())
 }
 

@@ -2,17 +2,27 @@
 name = "insights-bot-telegram-rs"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.99.1"
 
 [dependencies]
 anyhow = "1"
 async-trait = "0.1"
 async-openai = { version = "0.28", default-features = false, features = ["rustls-webpki-roots"] }
-backoff = { version = "0.4", features = ["tokio"] }
 base64 = "0.23"
 chrono = { version = "0.4", features = ["serde", "clock"] }
 dotenvy = "0.15"
 encoding_rs = "0.8"
 futures = "0.3"
+flate2 = "=1.1.11"
+getrandom = "=0.3.4"
+gif = "=0.14.2"
+grammers-mtproto = "=0.12.0"
+grammers-mtsender = "=0.12.0"
+grammers-session = { version = "=0.12.0", default-features = false }
+grammers-tl-types = "=0.12.0"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+quick-xml = { version = "=0.43.0", default-features = false }
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2"] }
 axum = { version = "0.7", features = ["macros"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -32,6 +42,7 @@ tokio = { version = "1.40", features = ["rt-multi-thread", "macros", "signal"] }
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
+unicode-segmentation = "=1.12.0"
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 reqwest = { version = "0.12.24", features = ["json"] }

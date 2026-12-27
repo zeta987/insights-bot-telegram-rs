@@ -10,4 +10,6 @@
 //! own.
 
 pub mod keys;
+pub mod media;
+pub mod mtproto;
 pub mod recap_state;

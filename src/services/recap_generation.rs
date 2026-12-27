@@ -1,11 +1,16 @@
 use std::{collections::HashMap, fmt, time::Duration};
 
+mod manual;
+mod multilingual;
+mod reuse;
+
 use async_trait::async_trait;
 
 use crate::{
     config::RecapOpenAiConfig,
     db::{
         Database,
+        chat_history::RecapWindow,
         models::{TelegramChatHistory, TokenUsage},
         recap_logs, usage_metrics,
     },
@@ -72,7 +77,7 @@ pub struct RecapGenerationService {
     database: Database,
     openai: OpenAiClient,
     token_budget: usize,
-    summary_language: String,
+    locale: crate::config::Locale,
     configured_model: String,
     retry_delay: Duration,
 }
@@ -95,10 +100,37 @@ impl RecapGenerationService {
             database,
             openai,
             token_budget,
-            summary_language: config.summary_language.clone(),
+            locale: crate::config::Locale::En,
             configured_model: config.primary_model.clone(),
             retry_delay: GO_DETAILED_SLICE_RETRY_DELAY,
         })
+    }
+
+    /// The caller selects a group or private sender locale for both model calls.
+    #[must_use]
+    pub fn with_locale(mut self, locale: crate::config::Locale) -> Self {
+        self.locale = locale;
+        self.openai = self.openai.with_locale(locale);
+        self
+    }
+
+    /// Acquire no read lease while the model is running. Both persistence
+    /// paths revalidate under the same lock as revocation and chat cleanup.
+    #[must_use]
+    pub fn with_access(mut self, access: crate::bot::access::RecapAccess) -> Self {
+        self.openai.recap_access = Some(access);
+        self
+    }
+
+    async fn persistence_guard(
+        &self,
+        chat_id: i64,
+    ) -> anyhow::Result<Option<crate::bot::access::AccessGuard>> {
+        let Some(access) = &self.openai.recap_access else {
+            return Ok(None);
+        };
+        anyhow::ensure!(access.source_chat_id() == chat_id, "recap source mismatch");
+        Ok(Some(access.read().await?))
     }
 
     /// Override only the outer Go slice-retry delay, primarily for tests.
@@ -143,11 +175,12 @@ impl RecapGenerationService {
         &self,
         chat_id: i64,
         chat_type: &str,
-        histories: &[TelegramChatHistory],
+        window: &RecapWindow,
     ) -> Result<GroupDetailedRecap, DetailedRecapGenerationError> {
+        let histories = &window.histories;
         let (recap_inputs, virtual_to_real) = build_rich_recap_prompt(histories);
         let raw = self.summarize_detailed_inputs(&recap_inputs).await?;
-        let resolved_summaries = raw
+        let (resolved_summaries, unresolved_summaries): (Vec<_>, Vec<_>) = raw
             .summaries
             .into_iter()
             .filter_map(|summary| {
@@ -155,25 +188,45 @@ impl RecapGenerationService {
                 let resolved =
                     resolve_rich_recap_references(&sanitized, chat_id, chat_type, &virtual_to_real);
                 let resolved = resolved.trim().to_owned();
-                (!resolved.is_empty()).then_some(resolved)
+                (!resolved.is_empty()).then(|| (resolved, sanitized.replace(r"\|", "|")))
             })
-            .collect::<Vec<_>>();
+            .unzip();
 
-        persist_group_detailed_recap(
+        let _guard = self.persistence_guard(chat_id).await.map_err(|source| {
+            DetailedRecapGenerationError {
+                source,
+                usage: raw.usage,
+                trace: raw.trace.clone(),
+            }
+        })?;
+        let (first_message_id, last_message_id) = window.reusable_range();
+        let mut recap = persist_group_detailed_recap_at(
             &self.database,
             chat_id,
             &recap_inputs,
-            resolved_summaries,
-            raw.usage,
-            raw.trace.clone(),
+            RawDetailedRecap {
+                summaries: resolved_summaries,
+                usage: raw.usage,
+                trace: raw.trace.clone(),
+            },
             &self.configured_model,
+            recap_logs::RecapMetadata {
+                language: self.locale.code(),
+                created_at: Some(window.snapshot_at),
+                first_message_id,
+                last_message_id,
+                ..Default::default()
+            },
         )
         .await
         .map_err(|source| DetailedRecapGenerationError {
             source,
             usage: raw.usage,
             trace: raw.trace,
-        })
+        })?;
+        recap.unresolved_summaries = unresolved_summaries;
+        recap.virtual_to_real = virtual_to_real;
+        Ok(recap)
     }
 
     /// Generate and persist Go's private-forwarded detailed recap.
@@ -198,12 +251,20 @@ impl RecapGenerationService {
             .collect::<Vec<_>>();
         let recap_outputs = summaries.join("\n");
 
-        recap_logs::create_private_forwarded_recap(
+        let _guard = self.persistence_guard(user_id).await.map_err(|source| {
+            DetailedRecapGenerationError {
+                source,
+                usage: raw.usage,
+                trace: raw.trace.clone(),
+            }
+        })?;
+        recap_logs::create_private_forwarded_recap_in(
             &self.database,
             user_id,
             &recap_inputs,
             &recap_outputs,
             raw.usage,
+            self.locale.code(),
         )
         .await
         .map_err(|source| DetailedRecapGenerationError {
@@ -243,13 +304,22 @@ impl RecapGenerationService {
             let mut last_error = anyhow::anyhow!("recap model returned empty Rich Markdown");
 
             for attempt in 0..GO_DETAILED_SLICE_ATTEMPTS {
+                if let Some(access) = &self.openai.recap_access
+                    && let Err(source) = access.read().await
+                {
+                    return Err(DetailedRecapGenerationError {
+                        source,
+                        usage: total_usage,
+                        trace: aggregated_trace,
+                    });
+                }
                 if content.trim().is_empty() {
                     last_trace = RecapExecutionTrace::default();
                     last_error = anyhow::anyhow!("recap model returned empty Rich Markdown");
                 } else {
                     match self
                         .openai
-                        .summarize_chat_histories_raw(&content, &self.summary_language)
+                        .summarize_chat_histories_raw(&content, self.locale.code())
                         .await
                     {
                         Ok(generated) => {
@@ -310,6 +380,10 @@ struct RawDetailedRecap {
 /// The detailed group recap after Go's mandatory recap-log write succeeds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupDetailedRecap {
+    pub reuse: Option<crate::services::rich_recap::RecapReuse>,
+    pub condensed_source: String,
+    pub unresolved_summaries: Vec<String>,
+    pub virtual_to_real: HashMap<i64, i64>,
     pub log_id: String,
     pub recap_inputs: String,
     pub summaries: Vec<String>,
@@ -329,9 +403,18 @@ pub struct PrivateForwardedDetailedRecap {
 /// Build Go's detailed Rich recap input and its request-local virtual-ID map.
 #[must_use]
 pub fn build_rich_recap_prompt(histories: &[TelegramChatHistory]) -> (String, HashMap<i64, i64>) {
-    let mut lines = Vec::with_capacity(histories.len());
     let mut virtual_to_real = HashMap::with_capacity(histories.len());
-    let mut next_virtual_id = 1_i64;
+    let (prompt, _) = append_rich_recap_prompt(histories, &mut virtual_to_real, 1);
+    (prompt, virtual_to_real)
+}
+
+fn append_rich_recap_prompt<'a>(
+    histories: impl IntoIterator<Item = &'a TelegramChatHistory>,
+    virtual_to_real: &mut HashMap<i64, i64>,
+    mut next_virtual_id: i64,
+) -> (String, i64) {
+    let histories = histories.into_iter();
+    let mut lines = Vec::with_capacity(histories.size_hint().0);
 
     for history in histories {
         let message_virtual_id = next_virtual_id;
@@ -361,7 +444,7 @@ pub fn build_rich_recap_prompt(histories: &[TelegramChatHistory]) -> (String, Ha
         ));
     }
 
-    (lines.join("\n"), virtual_to_real)
+    (lines.join("\n"), next_virtual_id)
 }
 
 /// Build Go's private-forwarded prompt with Telegram's real message IDs.
@@ -443,19 +526,52 @@ pub async fn persist_group_detailed_recap(
     trace: RecapExecutionTrace,
     configured_model: &str,
 ) -> anyhow::Result<GroupDetailedRecap> {
+    persist_group_detailed_recap_at(
+        database,
+        chat_id,
+        recap_inputs,
+        RawDetailedRecap {
+            summaries,
+            usage,
+            trace,
+        },
+        configured_model,
+        Default::default(),
+    )
+    .await
+}
+
+async fn persist_group_detailed_recap_at(
+    database: &Database,
+    chat_id: i64,
+    recap_inputs: &str,
+    content: RawDetailedRecap,
+    configured_model: &str,
+    metadata: recap_logs::RecapMetadata<'_>,
+) -> anyhow::Result<GroupDetailedRecap> {
+    let RawDetailedRecap {
+        summaries,
+        usage,
+        trace,
+    } = content;
     let model_name = resolved_group_model_name(configured_model, &trace);
     let recap_outputs = summaries.join("\n\n");
-    let log_id = recap_logs::create_group_recap(
+    let log_id = recap_logs::create_group_recap_at(
         database,
         chat_id,
         recap_inputs,
         &recap_outputs,
         usage,
         &model_name,
+        metadata,
     )
     .await?;
 
     Ok(GroupDetailedRecap {
+        reuse: None,
+        condensed_source: String::new(),
+        unresolved_summaries: Vec::new(),
+        virtual_to_real: HashMap::new(),
         log_id,
         recap_inputs: recap_inputs.to_owned(),
         summaries,
@@ -500,6 +616,10 @@ fn merge_generation_trace(
     );
     destination.backup_model =
         merge_unique_trace_text(&destination.backup_model, &source.backup_model);
+    destination.backup_requested_model = merge_unique_trace_text(
+        &destination.backup_requested_model,
+        &source.backup_requested_model,
+    );
     destination.backup_used_model =
         merge_unique_trace_text(&destination.backup_used_model, &source.backup_used_model);
     destination.backup_used |= source.backup_used;

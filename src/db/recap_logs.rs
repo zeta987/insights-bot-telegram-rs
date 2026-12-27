@@ -1,22 +1,23 @@
 //! `log_chat_histories_recaps` repository.
 //!
-//! Ported from Go v1.0.0: the group create in
+//! Ported from Go v1.2.0: the group create in
 //! `internal/models/chathistories/chat_histories.go`, the forwarded create in
 //! `internal/models/chathistories/private_forwarded.go`, and the prune and
 //! migrate in `internal/models/logs/logs.go`.
 //!
-//! The two create shapes differ in one column. The group path calls
+//! Only a group recap carries a reusable message range. The group path calls
 //! `SetModelName(modelName)` with the model its caller resolved; the forwarded
 //! path never calls it at all, so the row keeps the schema default of an empty
 //! string. That asymmetry is Go's and is reproduced deliberately.
 
 use anyhow::Result;
 
+use crate::config::Locale;
 use crate::db::{
     Database, DbBackend, codec,
     models::{
         FROM_PLATFORM_TELEGRAM, LogChatHistoriesRecap, RECAP_TYPE_FOR_GROUP,
-        RECAP_TYPE_FOR_PRIVATE_FORWARDED, TokenUsage,
+        RECAP_TYPE_FOR_PRIVATE_FORWARDED, TelegramChatHistory, TokenUsage,
     },
 };
 
@@ -24,15 +25,15 @@ use crate::db::{
 const INSERT_POSTGRES: &str = "INSERT INTO log_chat_histories_recaps
         (id, chat_id, recap_inputs, recap_outputs, from_platform, prompt_token_usage,
          completion_token_usage, total_token_usage, recap_type, model_name,
-         created_at, updated_at)
-     VALUES (CAST($1 AS UUID), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)";
+         language, first_message_id, last_message_id, reused_recap_count, created_at, updated_at)
+     VALUES (CAST($1 AS UUID), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)";
 
 /// SQLite keeps `id` as `TEXT`, so the generated text binds directly.
 const INSERT_SQLITE: &str = "INSERT INTO log_chat_histories_recaps
         (id, chat_id, recap_inputs, recap_outputs, from_platform, prompt_token_usage,
          completion_token_usage, total_token_usage, recap_type, model_name,
-         created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)";
+         language, first_message_id, last_message_id, reused_recap_count, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)";
 
 fn insert_statement(backend: DbBackend) -> &'static str {
     match backend {
@@ -41,10 +42,90 @@ fn insert_statement(backend: DbBackend) -> &'static str {
     }
 }
 
-/// Persist a group recap log, carrying the model its caller resolved.
-///
-/// Go's group create uses `Save` and hands the caller `saved.ID`, which becomes
-/// the `logID` a feedback button carries. Nothing else from the row is read.
+/// The timestamp belongs to the snapshot, even when generation takes minutes.
+/// A zero range prevents older or incomplete rows from entering reuse.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RecapMetadata<'a> {
+    pub language: &'a str,
+    pub first_message_id: i64,
+    pub last_message_id: i64,
+    pub reused_recap_count: i64,
+    pub created_at: Option<i64>,
+}
+
+/// The original output is private chat content. Keep it out of debug logs.
+pub struct ReusableRecap {
+    pub first_message_id: i64,
+    pub last_message_id: i64,
+    pub created_at: i64,
+    pub recap_outputs: String,
+}
+
+/// Go 91184ab filters edits (including same-millisecond writes and tombstones)
+/// before limiting candidates. The caller then excludes Telegram deletions.
+pub async fn find_reusable_candidates(
+    db: &Database,
+    chat_id: i64,
+    language: &str,
+    histories: &[TelegramChatHistory],
+    snapshot_at: i64,
+) -> Result<Vec<ReusableRecap>> {
+    if snapshot_at <= 0 {
+        return Ok(Vec::new());
+    }
+    let Some((first, rest)) = histories.split_first() else {
+        return Ok(Vec::new());
+    };
+    let mut min_id = first.message_id;
+    let mut max_id = first.message_id;
+    let mut window_start = first.chatted_at;
+    for row in rest {
+        min_id = min_id.min(row.message_id);
+        max_id = max_id.max(row.message_id);
+        window_start = window_start.min(row.chatted_at);
+    }
+    let locale = Locale::from_canonical(language).unwrap_or(Locale::En);
+    // Cast only the result columns for SQLx Any. The sort keys must stay numeric.
+    // A recap from a later read could contain messages this window never
+    // verified. An ID range can also span older live rows after migration.
+    let rows = sqlx::query(
+        "SELECT CAST(r.first_message_id AS TEXT), CAST(r.last_message_id AS TEXT),
+                CAST(r.created_at AS TEXT), CAST(r.recap_outputs AS TEXT)
+         FROM log_chat_histories_recaps AS r
+         WHERE r.chat_id = $1 AND r.recap_type = $2 AND r.language = $3
+           AND r.reused_recap_count = 0 AND r.recap_outputs <> ''
+           AND r.first_message_id > 0 AND r.first_message_id >= $4
+           AND r.last_message_id <= $5 AND r.created_at >= $6 AND r.created_at < $7
+           AND NOT EXISTS (
+               SELECT 1 FROM chat_histories AS h
+               WHERE h.chat_id = r.chat_id
+                 AND h.message_id BETWEEN r.first_message_id AND r.last_message_id
+                 AND (h.updated_at >= r.created_at OR (h.chatted_at < $6 AND h.text <> ''))
+           )
+         ORDER BY r.last_message_id DESC, r.created_at DESC
+         LIMIT 50",
+    )
+    .bind(chat_id)
+    .bind(RECAP_TYPE_FOR_GROUP)
+    .bind(locale.code())
+    .bind(min_id)
+    .bind(max_id)
+    .bind(window_start)
+    .bind(snapshot_at)
+    .fetch_all(&db.pool)
+    .await?;
+    rows.iter()
+        .map(|row| {
+            Ok(ReusableRecap {
+                first_message_id: codec::i64_at(row, 0)?,
+                last_message_id: codec::i64_at(row, 1)?,
+                created_at: codec::i64_at(row, 2)?,
+                recap_outputs: codec::text_at(row, 3)?,
+            })
+        })
+        .collect()
+}
+
 pub async fn create_group_recap(
     db: &Database,
     chat_id: i64,
@@ -53,24 +134,40 @@ pub async fn create_group_recap(
     usage: TokenUsage,
     model_name: &str,
 ) -> Result<String> {
+    create_group_recap_at(
+        db,
+        chat_id,
+        recap_inputs,
+        recap_outputs,
+        usage,
+        model_name,
+        RecapMetadata::default(),
+    )
+    .await
+}
+
+pub async fn create_group_recap_at(
+    db: &Database,
+    chat_id: i64,
+    recap_inputs: &str,
+    recap_outputs: &str,
+    usage: TokenUsage,
+    model_name: &str,
+    metadata: RecapMetadata<'_>,
+) -> Result<String> {
     let created = insert(
         db,
         chat_id,
         recap_inputs,
         recap_outputs,
         usage,
-        RECAP_TYPE_FOR_GROUP,
-        model_name,
+        Some(model_name),
+        metadata,
     )
     .await?;
     Ok(created.id)
 }
 
-/// Persist a private-forwarded recap log.
-///
-/// Go's forwarded create uses `Exec` and never calls `SetModelName`, so no
-/// identifier is returned and `model_name` stays at the schema default of an
-/// empty string.
 pub async fn create_private_forwarded_recap(
     db: &Database,
     chat_id: i64,
@@ -78,14 +175,28 @@ pub async fn create_private_forwarded_recap(
     recap_outputs: &str,
     usage: TokenUsage,
 ) -> Result<()> {
+    create_private_forwarded_recap_in(db, chat_id, recap_inputs, recap_outputs, usage, "").await
+}
+
+pub async fn create_private_forwarded_recap_in(
+    db: &Database,
+    chat_id: i64,
+    recap_inputs: &str,
+    recap_outputs: &str,
+    usage: TokenUsage,
+    language: &str,
+) -> Result<()> {
     insert(
         db,
         chat_id,
         recap_inputs,
         recap_outputs,
         usage,
-        RECAP_TYPE_FOR_PRIVATE_FORWARDED,
-        "",
+        None,
+        RecapMetadata {
+            language,
+            ..Default::default()
+        },
     )
     .await?;
     Ok(())
@@ -97,12 +208,15 @@ async fn insert(
     recap_inputs: &str,
     recap_outputs: &str,
     usage: TokenUsage,
-    recap_type: i64,
-    model_name: &str,
+    model_name: Option<&str>,
+    metadata: RecapMetadata<'_>,
 ) -> Result<LogChatHistoriesRecap> {
-    // One instant for both stamps: ent seeds each with the same `DefaultFunc`
-    // during a create, and nothing ever advances `updated_at` afterwards.
     let now = codec::now_unix_millis();
+    let recap_type = if model_name.is_some() {
+        RECAP_TYPE_FOR_GROUP
+    } else {
+        RECAP_TYPE_FOR_PRIVATE_FORWARDED
+    };
     let created = LogChatHistoriesRecap {
         id: codec::new_identifier(),
         chat_id,
@@ -113,8 +227,12 @@ async fn insert(
         completion_token_usage: usage.completion_tokens,
         total_token_usage: usage.total_tokens,
         recap_type,
-        model_name: model_name.to_owned(),
-        created_at: now,
+        model_name: model_name.unwrap_or_default().to_owned(),
+        language: metadata.language.to_owned(),
+        first_message_id: metadata.first_message_id,
+        last_message_id: metadata.last_message_id,
+        reused_recap_count: metadata.reused_recap_count,
+        created_at: metadata.created_at.unwrap_or(now),
         updated_at: now,
     };
 
@@ -129,6 +247,10 @@ async fn insert(
         .bind(created.total_token_usage)
         .bind(created.recap_type)
         .bind(&created.model_name)
+        .bind(&created.language)
+        .bind(created.first_message_id)
+        .bind(created.last_message_id)
+        .bind(created.reused_recap_count)
         .bind(created.created_at)
         .bind(created.updated_at)
         .execute(&db.pool)
@@ -182,11 +304,11 @@ mod tests {
         assert_eq!(sql, INSERT_POSTGRES);
         assert!(
             sql.contains(
-                "VALUES (CAST($1 AS UUID), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)"
+                "VALUES (CAST($1 AS UUID), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)"
             ),
             "the PostgreSQL id column is UUID: {sql}"
         );
-        assert_eq!(placeholder_count(sql), 12);
+        assert_eq!(placeholder_count(sql), 16);
     }
 
     #[test]
@@ -194,13 +316,15 @@ mod tests {
         let sql = insert_statement(DbBackend::Sqlite);
         assert_eq!(sql, INSERT_SQLITE);
         assert!(!sql.contains("UUID"), "the SQLite id column is TEXT: {sql}");
-        assert!(sql.contains("VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)"));
-        assert_eq!(placeholder_count(sql), 12);
+        assert!(sql.contains(
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)"
+        ));
+        assert_eq!(placeholder_count(sql), 16);
     }
 
     #[test]
     fn both_inserts_name_the_same_columns_in_the_same_order() {
-        const COLUMNS: &str = "(id, chat_id, recap_inputs, recap_outputs, from_platform, prompt_token_usage,\n         completion_token_usage, total_token_usage, recap_type, model_name,\n         created_at, updated_at)";
+        const COLUMNS: &str = "(id, chat_id, recap_inputs, recap_outputs, from_platform, prompt_token_usage,\n         completion_token_usage, total_token_usage, recap_type, model_name,\n         language, first_message_id, last_message_id, reused_recap_count, created_at, updated_at)";
         for sql in [INSERT_POSTGRES, INSERT_SQLITE] {
             assert!(sql.contains(COLUMNS), "column order drifted: {sql}");
         }

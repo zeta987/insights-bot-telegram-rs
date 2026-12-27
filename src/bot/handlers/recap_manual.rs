@@ -1,4 +1,4 @@
-//! Go v1.0.0 public manual-recap callback and presentation primitives.
+//! Manual recap commands, callbacks and presentation.
 
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
@@ -13,13 +13,16 @@ use teloxide::{
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
+use super::recap_subscription::current_member;
 use crate::{
-    bot::context::AppContext,
+    bot::{access::RecapAccess, context::AppContext},
+    config::Locale,
     db::{
-        chat_history, feature_flags, feedback,
+        feature_flags, feedback,
         models::{AutoRecapSendMode, ReactionCounts, ReactionType},
         recap_options,
     },
+    i18n::I18n,
     redis::{keys, recap_state::RecapStateStore},
     services::{
         recap_delivery::{RecapDeliveryConfig, TelegramRecapSender, send_rich_recap_parts},
@@ -35,11 +38,7 @@ pub const AUTO_RECAP_SEND_MODE_PUBLICLY: i64 = 0;
 pub const AUTO_RECAP_SEND_MODE_ONLY_PRIVATE_SUBSCRIPTIONS: i64 = 1;
 pub const RECAP_SELECT_HOURS: [i64; 6] = [1, 2, 4, 6, 12, 24];
 
-/// Go's `pkg/bots/tgbot/handler.go:135` default text, used by
-/// `processExceptionError` whenever an `ExceptionError` carries no
-/// `WithMessage` override (e.g. the select-hour range check at
-/// `callback_query.go:654`).
-const DEFAULT_EXCEPTION_MESSAGE: &str = "发生了一些错误，请稍后再试";
+const GENERATION_FAILED: &str = "commands.groups.recap.commands.recap.failed";
 
 /// Go's `recap.SelectHourCallbackQueryData`, including field order and JSON
 /// names because the compact bytes determine the callback action hash.
@@ -97,12 +96,26 @@ where
         .replace('\u{2029}', "\\u2029"))
 }
 
-/// Build Go's two-row six-hour selector and allocate all callback payloads.
+/// Compatibility entry point for callers without a locale.
 pub async fn build_select_hour_keyboard(
     state: &dyn RecapStateStore,
     chat_id: i64,
     chat_title: &str,
     recap_mode: i64,
+) -> Result<InlineKeyboardMarkup> {
+    build_select_hour_keyboard_with_labels(state, chat_id, chat_title, recap_mode, |hour| {
+        format!("{hour} 小时")
+    })
+    .await
+}
+
+/// Labels vary by source group. The callback payload and wire stay identical.
+pub(super) async fn build_select_hour_keyboard_with_labels(
+    state: &dyn RecapStateStore,
+    chat_id: i64,
+    chat_title: &str,
+    recap_mode: i64,
+    label: impl Fn(i64) -> String,
 ) -> Result<InlineKeyboardMarkup> {
     let mut rows = Vec::with_capacity(2);
     let mut row = Vec::with_capacity(3);
@@ -116,7 +129,7 @@ pub async fn build_select_hour_keyboard(
         let wire = state
             .put_callback(keys::ROUTE_SELECT_HOUR, &payload)
             .await?;
-        row.push(InlineKeyboardButton::callback(format!("{hour} 小时"), wire));
+        row.push(InlineKeyboardButton::callback(label(hour), wire));
         if (index + 1) % 3 == 0 {
             rows.push(std::mem::take(&mut row));
         }
@@ -170,26 +183,32 @@ pub fn actor_display_name(first_name: &str, last_name: &str, username: &str) -> 
 }
 
 #[must_use]
-pub fn group_display_name(chat_title: &str) -> String {
+pub fn group_display_name(i18n: &I18n, locale: Locale, chat_title: &str) -> String {
     let title = chat_title.trim();
     if title.is_empty() {
-        "當前聊天".to_owned()
+        i18n.t(
+            locale,
+            "commands.groups.recap.commands.recap.currentChat",
+            &[],
+        )
     } else {
         title.to_owned()
     }
 }
 
 #[must_use]
-pub fn insufficient_histories_message(hours: i64, recap_mode: i64) -> String {
-    if recap_mode == AUTO_RECAP_SEND_MODE_ONLY_PRIVATE_SUBSCRIPTIONS {
-        format!(
-            "最近 {hours} 小時內暫時沒有超過 5 條的聊天記錄可以生成聊天回顧哦，要再等待群內成員多聊點之後再試試嗎？"
-        )
+pub fn insufficient_histories_message(
+    i18n: &I18n,
+    locale: Locale,
+    hours: i64,
+    recap_mode: i64,
+) -> String {
+    let key = if recap_mode == AUTO_RECAP_SEND_MODE_ONLY_PRIVATE_SUBSCRIPTIONS {
+        "commands.groups.recap.commands.recap.notEnoughMessagesPrivate"
     } else {
-        format!(
-            "最近 {hours} 小時內暫時沒有超過 5 條的聊天記錄可以生成聊天回顧哦，要再多聊點之後再試試嗎？"
-        )
-    }
+        "commands.groups.recap.commands.recap.notEnoughMessages"
+    };
+    i18n.t(locale, key, &[("Duration", &i18n.hours(locale, hours))])
 }
 
 /// Public-group `/recap` command path through Go's feature flag, option and
@@ -201,11 +220,19 @@ pub async fn handle_public_recap_command(
     context: Arc<AppContext>,
 ) -> ResponseResult<()> {
     let chat_id = message.chat.id;
+    let locale = context
+        .locale_for(&message.chat, message.from.as_ref())
+        .await;
+    let failed = || context.i18n.t(locale, GENERATION_FAILED, &[]);
     if !message.chat.is_group() && !message.chat.is_supergroup() {
         send_reply(
             &bot,
             &message,
-            "只有在群组和超级群组内才可以创建聊天记录回顾哦！",
+            &context.i18n.t(
+                locale,
+                "commands.groups.recap.commands.recap.groupsOnly",
+                &[],
+            ),
         )
         .await?;
         return Ok(());
@@ -218,7 +245,11 @@ pub async fn handle_public_recap_command(
             send_reply(
                 &bot,
                 &message,
-                "聊天记录回顾功能在当前群组尚未启用，需要在群组管理员通过 /configure_recap 命令配置功能启用后才可以创建聊天回顾哦。",
+                &context.i18n.t(
+                    locale,
+                    "commands.groups.recap.commands.recap.notEnabled",
+                    &[],
+                ),
             )
             .await?;
             return Ok(());
@@ -229,7 +260,7 @@ pub async fn handle_public_recap_command(
                 chat_id = chat_id.0,
                 "failed to read manual recap feature flag"
             );
-            send_reply(&bot, &message, "聊天记录回顾生成失败，请稍后再试！").await?;
+            send_reply(&bot, &message, &failed()).await?;
             return Ok(());
         }
     }
@@ -242,7 +273,7 @@ pub async fn handle_public_recap_command(
                 chat_id = chat_id.0,
                 "failed to read manual recap options"
             );
-            send_reply(&bot, &message, "聊天记录回顾生成失败，请稍后再试！").await?;
+            send_reply(&bot, &message, &failed()).await?;
             return Ok(());
         }
     };
@@ -267,7 +298,7 @@ pub async fn handle_public_recap_command(
             chat_id = chat_id.0,
             "manual recap state store is unavailable"
         );
-        send_reply(&bot, &message, "聊天记录回顾生成失败，请稍后再试！").await?;
+        send_reply(&bot, &message, &failed()).await?;
         return Ok(());
     };
     let rate = match state
@@ -289,21 +320,29 @@ pub async fn handle_public_recap_command(
         }
     };
     if !rate.allowed {
-        let duration_value = per_seconds.wrapping_mul(1_000_000_000);
-        let ttl_minutes = rate.ttl_seconds / 60;
-        let wait_minutes = if ttl_minutes <= 1 { 1 } else { ttl_minutes };
+        let interval = context.i18n.minutes(locale, (per_seconds / 60).max(1));
+        let wait = context.i18n.minutes(locale, (rate.ttl_seconds / 60).max(1));
         send_reply(
             &bot,
             &message,
-            &format!(
-                "很抱歉，您的操作触发了我们的限制机制，为了保证系统的可用性，本命令每最多 {duration_value} 分钟最多使用一次，请您耐心等待 {wait_minutes} 分钟后再试，感谢您的理解和支持。"
+            &context.i18n.t(
+                locale,
+                "commands.groups.recap.commands.recap.rateLimited",
+                &[("Interval", &interval), ("Wait", &wait)],
             ),
         )
         .await?;
         return Ok(());
     }
 
-    let keyboard = match build_select_hour_keyboard(state, chat_id.0, chat_title, recap_mode).await
+    let keyboard = match build_select_hour_keyboard_with_labels(
+        state,
+        chat_id.0,
+        chat_title,
+        recap_mode,
+        |n| context.i18n.hours(locale, n),
+    )
+    .await
     {
         Ok(keyboard) => keyboard,
         Err(source) => {
@@ -312,15 +351,22 @@ pub async fn handle_public_recap_command(
                 chat_id = chat_id.0,
                 "failed to build manual recap selector"
             );
-            send_reply(&bot, &message, "聊天记录回顾生成失败，请稍后再试！").await?;
+            send_reply(&bot, &message, &failed()).await?;
             return Ok(());
         }
     };
 
-    bot.send_message(chat_id, "请问您要为过去几个小时内的聊天创建回顾呢？")
-        .reply_parameters(ReplyParameters::new(message.id))
-        .reply_markup(keyboard)
-        .await?;
+    bot.send_message(
+        chat_id,
+        context.i18n.t(
+            locale,
+            "commands.groups.recap.commands.recap.selectHours",
+            &[],
+        ),
+    )
+    .reply_parameters(ReplyParameters::new(message.id))
+    .reply_markup(keyboard)
+    .await?;
     Ok(())
 }
 
@@ -337,9 +383,19 @@ pub async fn handle_select_hour_callback(
     payload_json: String,
     context: Arc<AppContext>,
 ) -> ResponseResult<()> {
-    // Go's dispatcher never calls answerCallbackQuery for this route
-    // (`callback_query.go` has no such call anywhere in the file), so no
-    // `bot.answer_callback_query` belongs here either.
+    dispatch_select_hour_callback(bot, callback, payload_json, context, false).await
+}
+
+/// Register the requester before returning the update to the dispatcher.
+/// A subsequent departure must revoke even a job that has not started yet.
+pub async fn dispatch_select_hour_callback(
+    bot: Bot,
+    callback: CallbackQuery,
+    payload_json: String,
+    context: Arc<AppContext>,
+    background: bool,
+) -> ResponseResult<()> {
+    // The dispatcher answers the callback before starting this job.
     let Some(waiting) = callback.message.as_ref() else {
         return Ok(());
     };
@@ -354,16 +410,22 @@ pub async fn handle_select_hour_callback(
         Ok(data) => data,
         Err(SelectHourCallbackError::Bind(source)) => {
             error!(?source, "failed to bind manual recap callback payload");
+            let locale = context
+                .locale_for(waiting.chat(), Some(&callback.from))
+                .await;
             send_callback_error(
                 &bot,
                 destination_chat_id,
                 reply_to_message_id,
-                "聊天記錄回顧生成失敗，請稍後再試！",
+                &context.i18n.t(locale, GENERATION_FAILED, &[]),
             )
             .await?;
             return Ok(());
         }
         Err(SelectHourCallbackError::InvalidHour(hour)) => {
+            let locale = context
+                .locale_for(waiting.chat(), Some(&callback.from))
+                .await;
             error!(
                 hour,
                 "manual recap callback selected an hour outside the Go set"
@@ -372,36 +434,172 @@ pub async fn handle_select_hour_callback(
                 &bot,
                 destination_chat_id,
                 reply_to_message_id,
-                DEFAULT_EXCEPTION_MESSAGE,
+                &context.i18n.t(locale, "system.errors.unexpected", &[]),
             )
             .await?;
             return Ok(());
         }
     };
 
-    let result = execute_select_hour_callback(
-        &bot,
-        &callback,
-        destination_chat_id,
-        waiting_message_id,
-        reply_to_message_id,
-        &data,
-        &context,
-    )
-    .await;
-    if let Err(failure) = result {
-        error!(
-            error = ?failure.source,
-            chat_id = data.chat_id,
-            "manual recap callback failed"
-        );
-        send_callback_error(
-            &bot,
-            destination_chat_id,
-            reply_to_message_id,
-            &failure.user_message,
+    let Ok(actor_id) = i64::try_from(callback.from.id.0) else {
+        return Ok(());
+    };
+    let private = destination_chat_id.0 != data.chat_id;
+    if private && (!waiting.chat().is_private() || destination_chat_id.0 != actor_id) {
+        return Ok(());
+    }
+    let Ok(access) = context
+        .access
+        .begin_manual(&context.db, data.chat_id, actor_id)
+        .await
+    else {
+        return Ok(());
+    };
+    let jobs = context.jobs.clone();
+    let work = async move {
+        // Register the requester before the lookup. A departure while it is
+        // in flight invalidates this grant even if the reply says member.
+        if private && !current_member(&bot, data.chat_id, &callback.from).await {
+            return Ok(());
+        }
+        let locale = context.group_locale(data.chat_id).await;
+        let duration = context.i18n.hours(locale, data.hour);
+        {
+            let Ok(_guard) = access
+                .authorize_manual(destination_chat_id.0, actor_id)
+                .await
+            else {
+                return Ok(());
+            };
+            let in_progress_text =
+                if data.recap_mode == AUTO_RECAP_SEND_MODE_ONLY_PRIVATE_SUBSCRIPTIONS {
+                    context.i18n.t(
+                        locale,
+                        "commands.groups.recap.commands.recap.generatingForGroup",
+                        &[
+                            ("Duration", &duration),
+                            ("ChatTitle", &escape_html(&data.chat_title)),
+                        ],
+                    )
+                } else {
+                    context.i18n.t(
+                        locale,
+                        "commands.groups.recap.commands.recap.generating",
+                        &[("Duration", &duration)],
+                    )
+                };
+            let empty_keyboard = InlineKeyboardMarkup::new(Vec::<Vec<InlineKeyboardButton>>::new());
+            if bot
+                .edit_message_text(destination_chat_id, waiting_message_id, in_progress_text)
+                .parse_mode(ParseMode::Html)
+                .reply_markup(empty_keyboard)
+                .await
+                .is_err()
+            {
+                warn!("failed to edit manual recap waiting message");
+            }
+        }
+
+        // No access guard spans generation. A removal or mode change can complete
+        // while either model is working.
+        let prepared = prepare_manual_recap(
+            &callback,
+            (destination_chat_id, reply_to_message_id),
+            locale,
+            &data,
+            &context,
+            &access,
+            actor_id,
         )
-        .await?;
+        .await;
+        let delivery_error = match prepared {
+            // Telegram may omit a departure during generation. Check without a
+            // guard, then let the sender validate the original grant per part.
+            Ok(_) if private && !current_member(&bot, data.chat_id, &callback.from).await => None,
+            Ok(config) => {
+                let sender = TelegramRecapSender::new(
+                    context.raw_telegram_http.clone(),
+                    &context.config.telegram,
+                )
+                .with_manual_access(access.clone(), actor_id);
+                match send_rich_recap_parts(&sender, config).await {
+                    Ok(messages) => {
+                        info!(
+                            chat_id = destination_chat_id.0,
+                            message_count = messages.len(),
+                            "sent manual Rich recap"
+                        );
+                        None
+                    }
+                    Err(failure) => {
+                        error!(
+                            error = ?failure.error,
+                            chat_id = destination_chat_id.0,
+                            sent_message_count = failure.messages.len(),
+                            "failed to send manual Rich recap"
+                        );
+                        Some(context.i18n.t(
+                            locale,
+                            "commands.groups.recap.commands.recap.sendFailed",
+                            &[],
+                        ))
+                    }
+                }
+            }
+            Err(failure) => {
+                error!(
+                    error = ?failure.source,
+                    chat_id = data.chat_id,
+                    "manual recap generation failed"
+                );
+                // Go keeps the placeholder on pre-delivery errors. Once access
+                // is revoked, only best-effort cleanup is still appropriate.
+                if let Ok(_guard) = access
+                    .authorize_manual(destination_chat_id.0, actor_id)
+                    .await
+                {
+                    send_callback_error(
+                        &bot,
+                        destination_chat_id,
+                        reply_to_message_id,
+                        &failure
+                            .user_message
+                            .unwrap_or_else(|| context.i18n.t(locale, GENERATION_FAILED, &[])),
+                    )
+                    .await?;
+                    return Ok(());
+                }
+                None
+            }
+        };
+        if bot
+            .delete_message(destination_chat_id, waiting_message_id)
+            .await
+            .is_err()
+        {
+            warn!("failed to delete manual recap waiting message");
+        }
+        if let Some(message) = delivery_error
+            && let Ok(_guard) = access
+                .authorize_manual(destination_chat_id.0, actor_id)
+                .await
+        {
+            send_callback_error(&bot, destination_chat_id, reply_to_message_id, &message).await?;
+        }
+        Ok(())
+    };
+    if !background {
+        return work.await;
+    }
+    if jobs
+        .spawn(async move {
+            if work.await.is_err() {
+                error!("manual recap callback could not send a Telegram response");
+            }
+        })
+        .is_none()
+    {
+        warn!("manual recap callback rejected during shutdown");
     }
     Ok(())
 }
@@ -484,12 +682,13 @@ pub async fn handle_feedback_reaction_callback(
             return Ok(());
         }
     };
-    if let Err(source) = bot
+    if bot
         .edit_message_reply_markup(ChatId(data.chat_id), message_id)
         .reply_markup(markup)
         .await
+        .is_err()
     {
-        error!(?source, "failed to edit recap feedback markup");
+        error!("failed to edit recap feedback markup");
     }
     Ok(())
 }
@@ -607,85 +806,85 @@ pub async fn handle_recap_feedback_reaction_callback(
             *row = rebuilt_row.clone();
         }
     }
-    if let Err(source) = bot
+    if bot
         .edit_message_reply_markup(ChatId(data.chat_id), message_id)
         .reply_markup(current_markup)
         .await
+        .is_err()
     {
-        error!(?source, "failed to edit legacy recap feedback markup");
+        error!("failed to edit legacy recap feedback markup");
     }
     Ok(())
 }
 
 struct ManualCallbackFailure {
     source: anyhow::Error,
-    user_message: String,
+    user_message: Option<String>,
 }
 
 impl ManualCallbackFailure {
     fn generation(source: impl Into<anyhow::Error>) -> Self {
         Self {
             source: source.into(),
-            user_message: "聊天記錄回顧生成失敗，請稍後再試！".to_owned(),
+            user_message: None,
         }
     }
 
     fn message(message: String) -> Self {
         Self {
             source: anyhow!(message.clone()),
-            user_message: message,
-        }
-    }
-
-    fn delivery(source: impl Into<anyhow::Error>) -> Self {
-        Self {
-            source: source.into(),
-            user_message: "聊天記錄回顧發送失敗，請稍後再試！".to_owned(),
+            user_message: Some(message),
         }
     }
 }
 
-async fn execute_select_hour_callback(
-    bot: &Bot,
+async fn prepare_manual_recap(
     callback: &CallbackQuery,
-    destination_chat_id: ChatId,
-    waiting_message_id: MessageId,
-    reply_to_message_id: i32,
+    (destination_chat_id, reply_to_message_id): (ChatId, i32),
+    locale: Locale,
     data: &SelectHourCallbackData,
     context: &AppContext,
-) -> std::result::Result<(), ManualCallbackFailure> {
-    let in_progress_text = if data.recap_mode == AUTO_RECAP_SEND_MODE_ONLY_PRIVATE_SUBSCRIPTIONS {
-        format!(
-            "正在為 <b>{}</b> 過去 {} 個小時的聊天記錄生成回顧，請稍等...",
-            escape_html(&data.chat_title),
-            data.hour
-        )
-    } else {
-        format!(
-            "正在為過去 {} 個小時的聊天記錄生成回顧，請稍等...",
-            data.hour
-        )
+    access: &RecapAccess,
+    actor_id: i64,
+) -> std::result::Result<RecapDeliveryConfig, ManualCallbackFailure> {
+    let mut window = {
+        let guard = access
+            .authorize_manual(destination_chat_id.0, actor_id)
+            .await
+            .map_err(ManualCallbackFailure::generation)?;
+        access
+            .window(
+                &guard,
+                chrono::Duration::hours(data.hour),
+                context.recap_state.as_deref(),
+                context.config.recap_reuse_enabled,
+            )
+            .await
+            .map_err(ManualCallbackFailure::generation)?
     };
-    let empty_keyboard = InlineKeyboardMarkup::new(Vec::<Vec<InlineKeyboardButton>>::new());
-    if let Err(source) = bot
-        .edit_message_text(destination_chat_id, waiting_message_id, in_progress_text)
-        .parse_mode(ParseMode::Html)
-        .reply_markup(empty_keyboard)
-        .await
-    {
-        warn!(?source, "failed to edit manual recap waiting message");
-    }
-
-    let histories = chat_history::find_by_time_before(
-        &context.db,
+    let source_type = window
+        .histories
+        .last()
+        .map(|row| row.chat_type.clone())
+        .unwrap_or_default();
+    crate::services::message_verify::verify_window(
+        context.verifier.as_deref(),
         data.chat_id,
-        chrono::Duration::hours(data.hour),
+        &source_type,
+        &mut window,
+        std::time::Duration::from_secs(15),
     )
-    .await
-    .map_err(ManualCallbackFailure::generation)?;
+    .await;
+    drop(
+        access
+            .authorize_manual(destination_chat_id.0, actor_id)
+            .await
+            .map_err(ManualCallbackFailure::generation)?,
+    );
+    let histories = &window.histories;
     if histories.len() <= 5 {
         return Err(ManualCallbackFailure::message(
-            insufficient_histories_message(data.hour, data.recap_mode),
+            insufficient_histories_message(&context.i18n, locale, data.hour, data.recap_mode),
         ));
     }
     let chat_type = histories
@@ -697,51 +896,60 @@ async fn execute_select_hour_callback(
         context.openai.clone(),
         &context.config.recap_openai,
     )
-    .map_err(ManualCallbackFailure::generation)?;
-    let mut detailed = generation
-        .summarize_group_histories(data.chat_id, chat_type, &histories)
+    .map_err(ManualCallbackFailure::generation)?
+    .with_access(access.clone())
+    .with_locale(locale);
+    let detailed = generation
+        .summarize_manual(
+            data.chat_id,
+            chat_type,
+            &window,
+            context.config.recap_reuse_enabled,
+        )
         .await
         .map_err(ManualCallbackFailure::generation)?;
-    detailed.summaries.retain(|summary| !summary.is_empty());
     if detailed.summaries.is_empty() {
         return Err(ManualCallbackFailure::generation(anyhow!(
             "manual recap contains no detailed summaries"
         )));
     }
 
-    let log_id = Uuid::parse_str(&detailed.log_id).map_err(ManualCallbackFailure::generation)?;
-    let counts = feedback::counts(
-        &context.db,
-        feedback::ReactionTable::ChatHistoriesRecaps,
-        data.chat_id,
-        log_id,
-    )
-    .await
-    .map_err(ManualCallbackFailure::generation)?;
-    let state = context.recap_state.as_deref().ok_or_else(|| {
-        ManualCallbackFailure::generation(anyhow!("manual recap state store is unavailable"))
-    })?;
-    let vote_keyboard = build_vote_keyboard(state, data.chat_id, &detailed.log_id, counts)
-        .await
-        .map_err(ManualCallbackFailure::generation)?;
+    // New recaps have no vote buttons. Old reaction callbacks remain valid.
+    drop(
+        access
+            .authorize_manual(destination_chat_id.0, actor_id)
+            .await
+            .map_err(ManualCallbackFailure::generation)?,
+    );
 
     let actor_name = actor_display_name(
         &callback.from.first_name,
         callback.from.last_name.as_deref().unwrap_or_default(),
         callback.from.username.as_deref().unwrap_or_default(),
     );
-    let group_name = group_display_name(&data.chat_title);
+    let group_name = if destination_chat_id.0 == data.chat_id {
+        data.chat_title.trim().to_owned()
+    } else {
+        group_display_name(&context.i18n, locale, &data.chat_title)
+    };
+    let fallback = || {
+        fallback_condensed_summary(
+            &detailed.summaries,
+            &context.i18n.t(
+                locale,
+                "modules.telegram.recap.fallbackCondensed",
+                &[("Duration", &context.i18n.hours(locale, data.hour))],
+            ),
+        )
+    };
     let (condensed_summary, condensed_trace) = match generation
-        .generate_condensed(data.chat_id, &histories)
+        .generate_manual_condensed(data.chat_id, histories, &detailed)
         .await
     {
         Ok(result) => {
             let content = result.content.trim().to_owned();
             let content = if content.is_empty() {
-                fallback_condensed_summary(
-                    &detailed.summaries,
-                    &format!("過去 {} 小時的群組聊天回顧", data.hour),
-                )
+                fallback()
             } else {
                 content
             };
@@ -749,72 +957,51 @@ async fn execute_select_hour_callback(
         }
         Err(source) => {
             warn!(error = ?source.source, "manual recap condensed generation failed");
-            (
-                fallback_condensed_summary(
-                    &detailed.summaries,
-                    &format!("過去 {} 小時的群組聊天回顧", data.hour),
-                ),
-                source.trace,
-            )
+            (fallback(), source.trace)
         }
     };
-    let initiator_user_id = i64::try_from(callback.from.id.0).unwrap_or_default();
-    let visible_summary = build_rich_recap_summary(&RichRecapSummaryConfig {
+    let template = RichRecapSummaryConfig {
+        locale: crate::services::rich_recap::RecapLocale::new(&context.i18n, locale),
         title: &group_name,
         hours: data.hour,
         automatic: false,
         initiator_name: &actor_name,
-        initiator_user_id,
+        initiator_user_id: actor_id,
         condensed_summary: &condensed_summary,
         general_group_notice: chat_type == "group",
         subscription_chat_title: "",
         condensed_trace: Some(&condensed_trace),
         recap_trace: Some(&detailed.trace),
-    });
-    let parts = compose_rich_recap_messages(&visible_summary, &detailed.summaries);
+        recap_reuse: detailed.reuse.as_ref(),
+        ..Default::default()
+    };
+    let public_group = destination_chat_id.0 == data.chat_id
+        && data.recap_mode != AUTO_RECAP_SEND_MODE_ONLY_PRIVATE_SUBSCRIPTIONS
+        && callback
+            .message
+            .as_ref()
+            .is_some_and(|message| message.chat().is_group() || message.chat().is_supergroup());
+    let parts = if public_group {
+        generation
+            .prepare_public(data.chat_id, chat_type, &context.i18n, &template, &detailed)
+            .await
+            .map_err(ManualCallbackFailure::generation)?
+    } else {
+        compose_rich_recap_messages(&build_rich_recap_summary(&template), &detailed.summaries)
+    };
     if parts.is_empty() {
         return Err(ManualCallbackFailure::generation(anyhow!(
             "manual recap composition returned no parts"
         )));
     }
 
-    let sender =
-        TelegramRecapSender::new(context.raw_telegram_http.clone(), &context.config.telegram);
-    let delivery = send_rich_recap_parts(
-        &sender,
-        RecapDeliveryConfig {
-            chat_id: destination_chat_id.0,
-            parts,
-            reply_to_message_id,
-            reply_markup: Some(vote_keyboard),
-            allow_sending_without_reply: true,
-            ..Default::default()
-        },
-    )
-    .await;
-
-    match &delivery {
-        Ok(messages) => info!(
-            chat_id = destination_chat_id.0,
-            message_count = messages.len(),
-            "sent manual Rich recap"
-        ),
-        Err(failure) => error!(
-            error = ?failure.error,
-            chat_id = destination_chat_id.0,
-            sent_message_count = failure.messages.len(),
-            "failed to send manual Rich recap"
-        ),
-    }
-    if let Err(source) = bot
-        .delete_message(destination_chat_id, waiting_message_id)
-        .await
-    {
-        warn!(?source, "failed to delete manual recap waiting message");
-    }
-    delivery
-        .map(|_| ())
-        .map_err(ManualCallbackFailure::delivery)
+    Ok(RecapDeliveryConfig {
+        chat_id: destination_chat_id.0,
+        parts,
+        reply_to_message_id,
+        allow_sending_without_reply: true,
+        ..Default::default()
+    })
 }
 
 async fn send_callback_error(

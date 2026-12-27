@@ -1,70 +1,146 @@
 //! Group to supergroup migration.
 //!
-//! Ported from Go v1.0.0
-//! `internal/bots/telegram/handlers/chatmigrate/chatmigrate.go`, which runs five
-//! independent steps in a fixed order with no transaction around them and no
-//! early exit: `fo.May0` logs a failing step and the next one still runs.
+//! Preserve Go's independent subscriber, variant and log steps. A policy
+//! conflict or failed history transaction leaves history editable under the
+//! original chat ID. Later failures require retrying the remaining transfers.
 //!
 //! The set of tables is Go's, and so is the set it leaves alone. `telegram_chats`
-//! (this schema's `chats`), `sent_messages`, both feedback reaction tables, the
-//! token-usage metric table, and every Redis key are untouched, because Go never
-//! rewrites them on an upgrade.
+//! and `sent_messages`, both feedback reaction tables, the
+//! token-usage metric table and old Redis keys are left alone. A new Redis
+//! marker distinguishes carried rows from messages sent after the upgrade.
 
 use anyhow::Result;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
-use crate::db::{Database, chat_history, feature_flags, recap_logs, recap_options, subscribers};
+use crate::redis::recap_state::{ChatMigration, RecapStateStore};
 
-/// Move every Go-parity row of `from_chat_id` onto `to_chat_id`.
-///
-/// Every step is attempted even after an earlier one failed and nothing is
-/// reported back, which is exactly what `fo.May0` does: it logs and continues,
-/// and the handler has no failure to react to. Returning `()` keeps a caller
-/// from inventing a recovery path Go does not have.
-///
-/// `recap_configs` is deliberately absent. It has no Go counterpart, so the
-/// parity orchestrator must not touch it.
-pub async fn migrate_chat_data(db: &Database, from_chat_id: i64, to_chat_id: i64) {
-    record(
-        "feature flags",
-        from_chat_id,
-        to_chat_id,
-        feature_flags::migrate_chat_id(db, from_chat_id, to_chat_id).await,
-    );
-    record(
-        "recap options",
-        from_chat_id,
-        to_chat_id,
-        recap_options::migrate_chat_id(db, from_chat_id, to_chat_id).await,
-    );
-    record(
+use crate::db::{
+    Database, chat_history, feature_flags, recap_language_variants, recap_logs, recap_options,
+    subscribers,
+};
+
+async fn transfer_history(db: &Database, from_chat_id: i64, to_chat_id: i64) -> Result<()> {
+    let _guard = db.lock_histories().await;
+    let mut tx = db.pool.begin().await?;
+    sqlx::query(feature_flags::MOVE_CHAT)
+        .bind(to_chat_id)
+        .bind(super::models::CHAT_TYPE_SUPERGROUP)
+        .bind(from_chat_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(recap_options::MOVE_CHAT)
+        .bind(to_chat_id)
+        .bind(from_chat_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(chat_history::MIGRATE_CHAT_ID)
+        .bind(to_chat_id)
+        .bind(super::models::CHAT_TYPE_SUPERGROUP)
+        .bind(from_chat_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Repository entry point without a connected Telegram state store.
+pub async fn migrate_chat_data(db: &Database, from_chat_id: i64, to_chat_id: i64) -> bool {
+    migrate_chat_data_at(db, from_chat_id, to_chat_id, None, 0)
+        .await
+        .unwrap_or(false)
+}
+
+/// Check both policies under the chat locks before changing subscriptions,
+/// recording the transfer or publishing a migration marker.
+pub(crate) async fn has_policy_conflict(
+    db: &Database,
+    from_chat_id: i64,
+    to_chat_id: i64,
+) -> Result<bool> {
+    let conflict = sqlx::query(
+        "SELECT COUNT(*) FROM telegram_chat_feature_flags
+         WHERE chat_id IN ($1, $2) HAVING COUNT(*) > 1
+         UNION ALL SELECT COUNT(*) FROM telegram_chat_recaps_options
+         WHERE chat_id IN ($1, $2) HAVING COUNT(*) > 1",
+    )
+    .bind(from_chat_id)
+    .bind(to_chat_id)
+    .fetch_optional(&db.pool)
+    .await?;
+    Ok(conflict.is_some())
+}
+
+/// Both chat locks are held by the handler, never the SQL history lock
+/// during Redis I/O. The transaction still enforces unique policy rows.
+pub(crate) async fn migrate_chat_data_at(
+    db: &Database,
+    from_chat_id: i64,
+    to_chat_id: i64,
+    state: Option<&dyn RecapStateStore>,
+    migrated_at_ms: i64,
+) -> Result<bool> {
+    if from_chat_id == to_chat_id {
+        return Ok(false);
+    }
+    if let Some(state) = state {
+        let marker = ChatMigration {
+            from_chat_id,
+            migrated_at_ms,
+        };
+        let write = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            state.put_migration(to_chat_id, marker),
+        )
+        .await;
+        if !matches!(write, Ok(Ok(()))) {
+            warn!("checking the migration mapping after an uncertain write");
+        }
+        // A timeout can mean Redis committed but the response was lost.
+        // A missing mapping would lose pending old-chat edits after restart.
+        let destination = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            state.moved_to(from_chat_id),
+        )
+        .await??;
+        anyhow::ensure!(
+            destination == Some((to_chat_id, migrated_at_ms)),
+            "unverified chat migration"
+        );
+    }
+    transfer_history(db, from_chat_id, to_chat_id).await?;
+    // Try every independent step even after a failure. All three UPDATEs
+    // select only source rows, so replay leaves destination rows alone.
+    let mut complete = record(
         "subscribers",
         from_chat_id,
         to_chat_id,
         subscribers::migrate_chat_id(db, from_chat_id, to_chat_id).await,
     );
-    record(
-        "chat histories",
+    complete &= record(
+        "recap language variants",
         from_chat_id,
         to_chat_id,
-        chat_history::migrate_chat_id(db, from_chat_id, to_chat_id).await,
+        recap_language_variants::migrate_chat_id(db, from_chat_id, to_chat_id).await,
     );
-    record(
+    complete &= record(
         "recap logs",
         from_chat_id,
         to_chat_id,
         recap_logs::migrate_chat_id(db, from_chat_id, to_chat_id).await,
     );
 
+    anyhow::ensure!(complete, "incomplete chat data transfer");
     info!(
         from_chat_id = from_chat_id,
         to_chat_id = to_chat_id,
         "finished migrating the chat data sets to the supergroup"
     );
+    Ok(true)
 }
 
 /// Log one completed step, whether or not it succeeded.
-fn record(step: &'static str, from_chat_id: i64, to_chat_id: i64, outcome: Result<()>) {
+fn record(step: &'static str, from_chat_id: i64, to_chat_id: i64, outcome: Result<()>) -> bool {
+    let complete = outcome.is_ok();
     match outcome {
         Ok(()) => info!(
             step = step,
@@ -80,4 +156,5 @@ fn record(step: &'static str, from_chat_id: i64, to_chat_id: i64, outcome: Resul
             "failed to migrate one chat data set"
         ),
     }
+    complete
 }

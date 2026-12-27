@@ -13,12 +13,6 @@ use tracing::{info, warn};
 async fn main() {
     if let Err(e) = run().await {
         eprintln!("Error: {e:?}");
-        // On Windows, wait for user input before closing so they can see the error.
-        #[cfg(target_os = "windows")]
-        {
-            eprintln!("\nPress Enter to exit...");
-            let _ = std::io::stdin().read_line(&mut String::new());
-        }
         std::process::exit(1);
     }
 }
@@ -44,10 +38,16 @@ async fn run() -> Result<()> {
         services::recap_generation::DatabaseTokenUsageRecorder::new(database.clone()),
     ));
     let recap_state = connect_recap_state(&config.redis).await?;
+    let verifier = services::message_verify::Verifier::telegram(
+        &config.telegram_api,
+        &config.telegram.bot_token,
+        Some(recap_state.clone()),
+    );
     // Built before `openai` is moved into the context, so the summarizer and
     // the handlers share one configured client.
-    let message_preprocessor = build_message_preprocessor(&openai)?;
-    let ctx = bot::context::AppContext::new(
+    let message_preprocessor =
+        build_message_preprocessor(&openai, &config.media, recap_state.clone())?;
+    let mut ctx = bot::context::AppContext::new(
         config,
         database.clone(),
         i18n,
@@ -59,15 +59,19 @@ async fn run() -> Result<()> {
         },
     );
 
+    let initial = Arc::get_mut(&mut ctx).expect("initial bot context");
+    initial.start_media()?;
+    if let Some(service) = &verifier {
+        initial.verifier = Some(service.clone());
+    }
+
     info!(
         "bootstrap completed (backend: {:?}, locale: {})",
         database.backend,
         ctx.config.locale.code()
     );
 
-    // Startup order mirrors Go (`docs/adr/0001-go-parity-adjudication.md`,
-    // decision 6): bind the health listener, hold Go's one-second pause,
-    // start the Telegram dispatcher, then arm the automatic-recap poller.
+    // Match the health listener and one-second readiness delay.
     let health_addr = format!("0.0.0.0:{}", ctx.config.health_http_port)
         .parse()
         .context("invalid health listener address")?;
@@ -77,17 +81,27 @@ async fn run() -> Result<()> {
 
     let bot_handle = bot::run(ctx.clone()).await?;
 
+    if let Some(service) = &verifier {
+        service.start();
+    }
     services::autorecap::spawn_autorecap(ctx.clone()).await;
 
     wait_for_shutdown_signal().await;
-    info!("shutdown signal received; stopping in Go's reverse startup order");
-
-    // Reverse order (decision 8): dispatcher, database pool, HTTP server
-    // (ten-second timeout), poller.
-    bot_handle.shutdown().await;
+    info!("stopping intake and waiting for background work");
+    let _ = ctx.shutdown_tx.send(true);
+    bot_handle
+        .shutdown_with(async {
+            if let Some(service) = &verifier {
+                service.stop().await;
+            }
+        })
+        .await;
+    if let Some(media) = &ctx.media {
+        media.shutdown().await;
+    }
+    ctx.jobs.drain().await;
     database.pool.close().await;
     health.shutdown().await;
-    let _ = ctx.shutdown_tx.send(true);
 
     Ok(())
 }
@@ -128,6 +142,8 @@ async fn wait_for_shutdown_signal() {
 /// so both halves of the process talk to the same endpoint.
 fn build_message_preprocessor(
     openai: &services::openai::OpenAiClient,
+    media: &config::MediaConfig,
+    cache: Arc<dyn insights_bot_telegram_rs::redis::media::MediaCache>,
 ) -> Result<Arc<services::message_capture::DynMessagePreprocessor>> {
     let previewer: Arc<dyn services::message_capture::LinkPreviewer> =
         Arc::new(services::link_preview::HttpLinkPreviewer::new(
@@ -138,7 +154,8 @@ fn build_message_preprocessor(
     );
 
     Ok(Arc::new(
-        services::message_capture::MessagePreprocessor::new(previewer, summarizer),
+        services::message_capture::MessagePreprocessor::new(previewer, summarizer)
+            .with_media(media.clone(), cache),
     ))
 }
 
@@ -152,7 +169,7 @@ fn build_message_preprocessor(
 /// the address, the credentials, and any stored payload stay out of the log.
 async fn connect_recap_state(
     redis: &config::RedisConfig,
-) -> Result<Arc<dyn recap_redis_state::RecapStateStore>> {
+) -> Result<Arc<recap_redis_state::RedisRecapStateStore>> {
     let store = recap_redis_state::RedisRecapStateStore::connect(redis).await?;
     info!("recap Redis state store connected");
     Ok(Arc::new(store))

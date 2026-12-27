@@ -1,12 +1,13 @@
 //! `telegram_chat_feature_flags` repository.
 //!
-//! Ported from Go v1.0.0 `internal/models/tgchats/feature_flags.go`. Only the
-//! group and supergroup chat types are eligible; every setter is a silent no-op
-//! for anything else, exactly as Go returns `nil` without touching the database.
+//! Go's `internal/models/tgchats/{feature_flags,ui_language}.go` limits
+//! mutations to groups and supergroups. Language validation runs first,
+//! including for chat types that otherwise have no effect.
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use sqlx::any::AnyRow;
 
+use crate::config::Locale;
 use crate::db::{
     Database, DbBackend, codec,
     models::{
@@ -183,7 +184,7 @@ pub async fn has_joined_before(db: &Database, chat_id: i64, chat_title: &str) ->
         .is_some())
 }
 
-/// The stored language, or `en` when no row exists.
+/// The raw stored language, including legacy inviter codes, or `en` for a missing row.
 pub async fn find_language(db: &Database, chat_id: i64, chat_title: &str) -> Result<String> {
     Ok(find_one_for_groups(db, chat_id, chat_title)
         .await?
@@ -193,7 +194,24 @@ pub async fn find_language(db: &Database, chat_id: i64, chat_title: &str) -> Res
         ))
 }
 
-/// Store `language`, creating an eligible row first when needed.
+/// Resolve only canonical group preferences. An empty title prevents a read
+/// from updating the group, and legacy inviter codes stay untouched.
+pub async fn resolve_ui_language(db: &Database, chat_id: i64) -> Locale {
+    match find_language(db, chat_id, "").await {
+        Ok(code) => Locale::from_canonical(&code).unwrap_or(Locale::En),
+        Err(source) => {
+            tracing::error!(
+                chat_id,
+                error = %source,
+                fallback = Locale::En.code(),
+                "failed to resolve group UI language"
+            );
+            Locale::En
+        }
+    }
+}
+
+/// Store a canonical UI language, creating an eligible row first when needed.
 pub async fn set_language(
     db: &Database,
     chat_id: i64,
@@ -201,6 +219,10 @@ pub async fn set_language(
     chat_title: &str,
     language: &str,
 ) -> Result<()> {
+    ensure!(
+        Locale::from_canonical(language).is_some(),
+        "unsupported UI language"
+    );
     if !is_eligible_chat_type(chat_type) {
         return Ok(());
     }
@@ -292,19 +314,20 @@ pub async fn delete_by_chat_id(db: &Database, chat_id: i64) -> Result<()> {
     Ok(())
 }
 
+pub(super) const MOVE_CHAT: &str =
+    "UPDATE telegram_chat_feature_flags SET chat_id = $1, chat_type = $2 WHERE chat_id = $3";
+
 /// Move every feature-flag row onto the new chat identifier.
 ///
 /// Go also rewrites the chat type, because only a supergroup upgrade triggers
 /// this path.
 pub async fn migrate_chat_id(db: &Database, from_chat_id: i64, to_chat_id: i64) -> Result<()> {
-    sqlx::query(
-        "UPDATE telegram_chat_feature_flags SET chat_id = $1, chat_type = $2 WHERE chat_id = $3",
-    )
-    .bind(to_chat_id)
-    .bind(CHAT_TYPE_SUPERGROUP)
-    .bind(from_chat_id)
-    .execute(&db.pool)
-    .await?;
+    sqlx::query(MOVE_CHAT)
+        .bind(to_chat_id)
+        .bind(CHAT_TYPE_SUPERGROUP)
+        .bind(from_chat_id)
+        .execute(&db.pool)
+        .await?;
     Ok(())
 }
 

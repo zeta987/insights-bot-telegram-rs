@@ -128,10 +128,19 @@ impl std::error::Error for RecapDeliveryError {
     }
 }
 
-#[derive(Debug)]
 pub struct RecapDeliveryFailure {
     pub messages: Vec<Message>,
     pub error: RecapDeliveryError,
+}
+
+impl fmt::Debug for RecapDeliveryFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RecapDeliveryFailure")
+            .field("sent_message_count", &self.messages.len())
+            .field("error", &self.error)
+            .finish()
+    }
 }
 
 impl fmt::Display for RecapDeliveryFailure {
@@ -396,6 +405,7 @@ fn api_error_description(error: &TelegramRichMessageError) -> Option<(i32, &str)
             code, description, ..
         } => Some((*code, description)),
         TelegramRichMessageError::RequestEncoding
+        | TelegramRichMessageError::Connect
         | TelegramRichMessageError::Transport
         | TelegramRichMessageError::InvalidResponse => None,
     }
@@ -406,6 +416,13 @@ fn api_error_description(error: &TelegramRichMessageError) -> Option<(i32, &str)
 #[derive(Clone)]
 pub struct TelegramRecapSender {
     telegram: TelegramRichMessageClient,
+    permission: Option<DeliveryPermission>,
+}
+
+#[derive(Clone)]
+enum DeliveryPermission {
+    Manual(crate::bot::access::RecapAccess, i64),
+    Automatic(crate::bot::access::RecapAccess, Option<(i64, String)>),
 }
 
 impl TelegramRecapSender {
@@ -413,7 +430,59 @@ impl TelegramRecapSender {
     pub fn new(http: reqwest::Client, config: &TelegramConfig) -> Self {
         Self {
             telegram: TelegramRichMessageClient::new(http, config),
+            permission: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_manual_access(
+        mut self,
+        access: crate::bot::access::RecapAccess,
+        actor_id: i64,
+    ) -> Self {
+        self.permission = Some(DeliveryPermission::Manual(access, actor_id));
+        self
+    }
+
+    #[must_use]
+    pub fn with_auto_access(
+        mut self,
+        access: crate::bot::access::RecapAccess,
+        subscriber: Option<&crate::db::models::TelegramChatAutoRecapsSubscriber>,
+    ) -> Self {
+        self.permission = Some(DeliveryPermission::Automatic(
+            access,
+            subscriber.map(|s| (s.user_id, s.id.clone())),
+        ));
+        self
+    }
+
+    async fn authorize(
+        &self,
+        chat_id: i64,
+    ) -> Result<Option<crate::bot::access::AccessGuard>, TelegramRichMessageError> {
+        let Some(permission) = &self.permission else {
+            return Ok(None);
+        };
+        let guard = match permission {
+            DeliveryPermission::Manual(access, actor) => {
+                access.authorize_manual(chat_id, *actor).await
+            }
+            DeliveryPermission::Automatic(access, _) if access.source_chat_id() == chat_id => {
+                access.authorize_group().await
+            }
+            DeliveryPermission::Automatic(access, row) => {
+                let (_, row_id) = row
+                    .as_ref()
+                    .filter(|(user, _)| *user == chat_id)
+                    .ok_or(TelegramRichMessageError::RequestEncoding)?;
+                access.authorize_subscriber(chat_id, row_id).await
+            }
+        };
+        // A revoked destination is terminal, never a formatting fallback.
+        guard
+            .map(Some)
+            .map_err(|_| TelegramRichMessageError::RequestEncoding)
     }
 }
 
@@ -423,6 +492,7 @@ impl RecapDeliverySender for TelegramRecapSender {
         &self,
         request: RichRecapSendRequest,
     ) -> Result<Message, TelegramRichMessageError> {
+        let _permission = self.authorize(request.chat_id).await?;
         self.telegram
             .send(RichMessageRequest {
                 chat_id: request.chat_id,
@@ -438,6 +508,7 @@ impl RecapDeliverySender for TelegramRecapSender {
         &self,
         request: PlainRecapSendRequest,
     ) -> Result<Message, TelegramRichMessageError> {
+        let _permission = self.authorize(request.chat_id).await?;
         self.telegram
             .send_plain(TelegramPlainMessageRequest {
                 chat_id: request.chat_id,

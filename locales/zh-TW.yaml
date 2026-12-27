@@ -1,0 +1,228 @@
+system:
+  commands:
+    groups:
+      basic:
+        name: 基本指令
+        commands:
+          start:
+            help: 開始與 Bot 互動
+          help:
+            help: 取得說明
+            message: |
+              你好！👋 歡迎使用 Insights Bot！
+
+              我目前支援這些指令：
+
+              {{ .Commands }}
+          cancel:
+            help: 取消目前的操作
+            alreadyCancelledAll: 目前沒有進行中的操作了
+  errors:
+    invalidCallbackAction: 抱歉，這個操作已經失效，無法繼續進行，請重新開始操作後再試一次。
+    unexpected: 發生了一些錯誤，請稍後再試。
+
+commands:
+  groups:
+    recap:
+      name: 聊天回顧
+      commands:
+        recap:
+          help: 摘要近期的聊天紀錄並產生聊天回顧
+          groupsOnly: 只有在群組和超級群組內才可以建立聊天回顧喔！
+          notEnabled: 這個群組尚未啟用聊天回顧功能，需要由群組管理員透過 /configure_recap 指令啟用後才能建立聊天回顧喔。
+          failed: 聊天回顧產生失敗，請稍後再試！
+          sendFailed: 聊天回顧傳送失敗，請稍後再試！
+          rateLimited: 很抱歉，你的操作觸發了頻率限制。為了維持服務穩定，這個指令每 {{ .Interval }}最多只能使用一次，請耐心等候 {{ .Wait }}後再試，感謝你的理解與支持。
+          selectHours: 要為過去幾個小時內的聊天建立回顧呢？
+          selectHoursForGroup: |-
+            你正在為群組 <b>{{ .ChatTitle }}</b> 建立聊天回顧。
+            要為過去幾個小時內的聊天建立回顧呢？
+          anonymousAdminInPrivateMode: 匿名管理員無法在設定為私訊傳送回顧的群組內建立聊天回顧喔！請先切換為個人帳號後再試一次。
+          neverStartedChat: |-
+            抱歉，傳送建立聊天回顧的引導訊息給你時出了問題，這似乎是因為你<b>從未和本 Bot（@{{ .Username }}）開始過對話</b>。
+
+            由於群組建立者已將本群組設定為透過<b>私訊</b>傳送聊天回顧，Bot 需要私訊你才能繼續。請完成以下任一操作：
+            1. <b>點選連結</b> https://t.me/{{ .Username }}?start={{ .HashKey }} 與 Bot 開始對話，即可繼續原本的 /recap 指令操作；
+            2. 點選 Bot 的大頭貼並開始對話，然後在群組內重新傳送 /recap 指令來建立聊天回顧。
+          blocked: |-
+            抱歉，傳送建立聊天回顧的引導訊息給你時出了問題，這似乎是因為你已將本 Bot（@{{ .Username }}）<b>停用</b>或<b>封鎖</b>。
+
+            由於群組建立者已將本群組設定為透過<b>私訊</b>傳送聊天回顧，Bot 需要私訊你才能繼續。請依照下列提示操作：
+            1. 將 Bot <b>解除封鎖</b>；
+            2. <b>點選連結</b> https://t.me/{{ .Username }}?start={{ .HashKey }} 繼續建立聊天回顧，或在群組內重新傳送 /recap 指令來建立聊天回顧。
+          generating: 正在為過去 {{ .Duration }}的聊天紀錄產生回顧，請稍候……
+          generatingForGroup: 正在為 <b>{{ .ChatTitle }}</b> 過去 {{ .Duration }}的聊天紀錄產生回顧，請稍候……
+          notEnoughMessages: 最近 {{ .Duration }}內還沒有超過 5 則訊息可以產生回顧喔，要再多聊一點之後再試試看嗎？
+          notEnoughMessagesPrivate: 最近 {{ .Duration }}內還沒有超過 5 則訊息可以產生回顧喔，要等群組成員再多聊一點之後再試試看嗎？
+          currentChat: 目前對話
+        configureRecap:
+          help: 設定聊天回顧（僅限管理員。<b>設定時請避免使用匿名身分或其他群組的身分，否則可能導致權限檢查失敗。</b>）
+          groupsOnly: 只有在群組和超級群組內才可以設定聊天回顧功能喔！
+          instruction: 好的，請點選下方你想設定的選項。
+          menu:
+            recapHeader: 🔈 聊天回顧
+            enabled: 開啟
+            disabled: 關閉
+            deliveryHeader: 📩 聊天回顧傳送方式
+            ratesHeader: 🛎️ 每天自動建立回顧次數
+            ratesOption: "{{ .Rates }} 次"
+            pinHeader: 🪧 釘選自動聊天回顧
+            done: ✅ 完成
+          status:
+            recapOn: 聊天回顧功能已開啟，Bot 會自動收集群組中的訊息並定時傳送聊天回顧。
+            recapOff: 聊天回顧功能已關閉，Bot 不會再收集群組中的訊息了。
+            modePublic: 聊天回顧傳送方式已切換為<b>{{ .Mode }}</b>，Bot 會定時將聊天回顧傳送到本群組。
+            modePrivate: 聊天回顧傳送方式已切換為<b>{{ .Mode }}</b>，Bot 會定時將聊天回顧傳送給透過 /subscribe_recap 指令訂閱的成員。
+            rates: 每天自動建立聊天回顧的次數已設定為 <b>{{ .Rates }}</b>，聊天回顧會在 {{ .Times }} 傳送。
+            timeSeparator: "、"
+            pinOn: 釘選功能已開啟，自動傳送到群組的聊天回顧將會被釘選。
+            pinOff: 釘選功能已關閉，自動傳送的聊天回顧不會再被釘選。
+          errors:
+            botNotAdmin: 抱歉，無法進行這個操作。Bot 目前不是<b>群組管理員</b>，已經不會記錄任何訊息了。如果需要設定聊天回顧功能，<b>請先將 Bot 設為群組管理員</b>，再重新執行指令。
+            groupsOnly: 抱歉，無法進行這個操作。只有<b>群組</b>和<b>超級群組</b>的管理員可以設定聊天回顧功能喔！請將 Bot 加入群組並設為管理員後，再用具有管理員權限的帳號進行設定。
+            adminRequired: 抱歉，無法進行這個操作。需要<b>管理員</b>權限才能設定聊天回顧功能。
+            creatorRequired: 抱歉，無法進行這個操作。只有<b>群組建立者</b>可以變更這項設定。
+            unavailable: 暫時無法設定聊天回顧功能，請稍後再試！
+            applyFailed: 套用聊天回顧設定時發生問題，請稍後再試！
+            enableFailed: 聊天回顧功能開啟失敗，請稍後再試！
+            disableFailed: 聊天回顧功能關閉失敗，請稍後再試！
+            modeFailed: 聊天回顧傳送方式變更失敗，請稍後再試！
+            ratesFailed: 每天自動建立回顧次數設定失敗，請稍後再試！
+            pinEnableFailed: 釘選功能開啟失敗，請稍後再試！
+            pinDisableFailed: 釘選功能關閉失敗，請稍後再試！
+        language:
+          groupsOnly: 只有在群組和超級群組內才可以切換 Bot 語言喔！
+          changed: Bot 語言已切換為 {{ .Language }}。
+          toast: 已切換為 {{ .Language }}
+          unchanged: 目前已經是 {{ .Language }}
+          notYourPanel: 這是其他管理員開啟的面板，請傳送 /configure_recap 開啟你自己的面板。
+          adminsOnly: 只有群組管理員可以切換語言。
+          checkFailed: 暫時無法確認你的管理員身分，請稍後再試。
+          saveFailed: 語言切換失敗，請稍後再試。
+        recapForwardedStart:
+          help: 讓 Bot 接收你在私訊中轉傳給 Bot 的訊息，並在傳送 /recap_forwarded 後開始總結
+          privateOnly: 這個指令目前只能在私訊中使用喔！
+          started: 沒問題，請在 2 小時內把需要總結的訊息轉傳給我。傳送完畢後，傳送 /recap_forwarded 給我就會開始總結喔！
+          cancelled: 好的，已經幫你清除訊息了。如果需要總結轉傳的訊息，可以再次傳送 /recap_forwarded_start 開始操作。
+        recapForwarded:
+          help: 讓 Bot 停止接收私訊中轉傳的訊息，並總結已經轉傳的訊息
+          privateOnly: 這個指令目前只能在私訊中使用喔！
+          generating: 正在為已收到的聊天紀錄產生回顧，請稍候……
+          failed: 聊天回顧產生失敗，請稍後再試！
+          sendFailed: 聊天回顧傳送失敗，請稍後再試！
+          notEnoughMessages: 目前收到的訊息不到 5 則喔，要再多傳一些給我之後再試試看嗎？
+          completed: 回顧完成！如果不滿意，可以再次傳送 /recap_forwarded 重新產生喔！如果想摘要其他內容，請先傳送 /cancel 清除目前已收到的訊息；否則快取的訊息會在 2 小時後自動清除。
+          title: 轉傳訊息
+          fallbackCondensed: 轉傳訊息的聊天回顧
+        subscribeRecap:
+          help: 訂閱本群組的定時聊天回顧
+          groupsOnly: 只有在群組和超級群組內才可以訂閱定時聊天回顧喔！
+          anonymousAdmin: 匿名管理員無法訂閱定時聊天回顧喔！請先切換為個人帳號後再試一次。
+          notEnabled: 這個群組尚未啟用聊天回顧功能，需要由群組管理員透過 /configure_recap 指令啟用後才能訂閱聊天回顧喔。
+          failed: 訂閱群組定時聊天回顧時發生問題，請稍後再試！
+          subscribed: 你已成功訂閱群組 <b>{{ .ChatTitle }}</b> 的定時聊天回顧！
+          neverStartedChat: |-
+            抱歉，為你訂閱本群組的定時聊天回顧時出了問題，這似乎是因為你<b>從未和本 Bot（@{{ .Username }}）開始過對話</b>。
+
+            訂閱群組的聊天回顧需要 Bot 有權限透過私訊定期傳送聊天回顧給你，你需要完成以下任一操作後才能完成訂閱：
+            1. <b>點選連結</b> https://t.me/{{ .Username }}?start={{ .HashKey }} 與 Bot 開始對話；
+            2. 點選 Bot 的大頭貼並開始對話，然後在群組內重新傳送 /subscribe_recap 指令來訂閱本群組的定時聊天回顧。
+          blocked: |-
+            抱歉，為你訂閱本群組的定時聊天回顧時出了問題，這似乎是因為你已將本 Bot（@{{ .Username }}）<b>停用</b>或<b>封鎖</b>。
+
+            訂閱群組的聊天回顧需要 Bot 有權限透過私訊定期傳送聊天回顧給你，請依照下列提示操作：
+            1. 將 Bot <b>解除封鎖</b>；
+            2. <b>點選連結</b> https://t.me/{{ .Username }}?start={{ .HashKey }} 繼續訂閱本群組的定時聊天回顧，或在群組內重新傳送 /subscribe_recap 指令。
+        unsubscribeRecap:
+          help: 取消訂閱本群組的定時聊天回顧
+          groupsOnly: 只有在群組和超級群組內才可以取消訂閱定時聊天回顧喔！
+          failed: 取消訂閱時發生問題，請稍後再試！
+          unsubscribed: 你已成功取消訂閱群組 <b>{{ .ChatTitle }}</b> 的定時聊天回顧！
+
+modules:
+  telegram:
+    chatMigration:
+      notification: |
+        {{.Name}} @{{.Username}} 偵測到你的群組已升級為<b>超級群組</b>，群組 ID 也隨之變更。請放心，我們已將所有歷史資料順利移轉至新的群組 ID，先前的設定也會完整保留。不過受限於 Telegram 官方的限制，升級前傳送的訊息 ID 不屬於新群組，之後的聊天回顧若仍包含這些訊息，將無法連結回原訊息，造成不便敬請見諒。
+
+    welcome:
+      messageSuperGroup: |
+        🤗 歡迎使用 @{{.Username}}！
+
+        - 如果想請我幫忙整理本群組的聊天紀錄，請以<b>非匿名個人帳號</b>（建議這麼做，否則權限檢查可能會失敗）將我設為群組管理員（可以關閉所有權限），接著傳送 /configure_recap@{{.Username}} 設定聊天回顧功能。
+
+        - 撤銷我的管理員權限後，我會自動刪除所有已記錄的訊息、歷史資料與日誌（前提是這部分程式碼沒有被其他 Bot 維護者修改過）。
+
+        如果還有疑問：
+
+        1. 傳送 /help@{{.Username}} 檢視指令說明；
+        2. 前往<a href="https://github.com/nekomeowww/insights-bot">開源儲存庫</a>提交 Issue 向開發者進一步詢問。
+
+        祝你使用愉快！
+      messageNormalGroup: |
+        🤗 歡迎使用 @{{.Username}}！
+
+        - 如果想請我幫忙整理本群組的聊天紀錄，請以<b>非匿名個人帳號</b>（建議這麼做，否則權限檢查可能會失敗）將我設為群組管理員（可以關閉所有權限），接著傳送 /configure_recap@{{.Username}} 設定聊天回顧功能。
+
+        - 撤銷我的管理員權限，就能刪除所有 Bot 記錄的訊息，並自動清除 Bot 資料（前提是這部分程式碼沒有被其他 Bot 維護者修改過）。
+
+        ⚠️ 你的群組還不是超級群組，無法使用訊息引用連結功能。
+
+        如果要啟用訊息引用連結功能：
+
+        - 暫時將群組改為公開群組，再改回私人群組；
+        - 透過其他方式將群組升級為超級群組。
+
+        如果還有疑問：
+
+        1. 傳送 /help@{{.Username}} 檢視指令說明；
+        2. 前往<a href="https://github.com/nekomeowww/insights-bot">開源儲存庫</a>提交 Issue 向開發者進一步詢問。
+
+        祝你使用愉快！
+
+    recap:
+      unsubscribeButton: 取消訂閱
+      languageSwitch:
+        unavailable: 目前無法取得這個語言版本的聊天回顧。
+        failed: 切換聊天回顧語言失敗，請稍後再試。
+      hourCount:
+        singular: "{{ .Count }} 小時"
+        plural: "{{ .Count }} 小時"
+      minuteCount:
+        singular: "{{ .Count }} 分鐘"
+        plural: "{{ .Count }} 分鐘"
+      fallbackCondensed: 過去 {{ .Duration }}的群組聊天回顧
+      sendModes:
+        publicly: 公開
+        privateSubscriptions: 私訊
+        unknownMode: 其他
+      richRecap:
+        headingUntitled: 聊天回顧
+        heading: "【{{ .Title }}】聊天回顧"
+        automatic: 自動產生
+        automaticWithHours: "自動產生 **{{ .Hours }} 小時**總結"
+        requestedBy: "由使用者 {{ .Initiator }} 發起"
+        requestedByWithHours: "使用者 {{ .Initiator }} 發起 **{{ .Hours }} 小時**總結"
+        unknownUser: 未知使用者
+        subscriptionNotice: "這是你訂閱的 **{{ .ChatTitle }}** 群組定時聊天回顧。"
+        generalGroupNotice: 一般群組暫時無法提供原訊息連結；升級為超級群組後即可啟用。
+        folds:
+          condensed: 濃縮總結
+          detailed: 詳細總結
+          modelInfo: 模型資訊
+        modelInfo:
+          condensedLine: "濃縮總結：{{ .Model }}"
+          detailedLine: "詳細總結：{{ .Model }}"
+          translationLine: "翻譯模型：{{ .Model }}"
+          checkLine: "校對模型：{{ .Model }}"
+          unavailable: 無法取得
+          notConfigured: 未設定
+          separator: "、"
+        reuse:
+          line: "沿用回顧：{{ .Count }} 份（最近一份涵蓋到{{ .Age }}），{{ .Summarized }}"
+          summarized: "另摘要 {{ .Count }} 則訊息"
+          nothingToSummarize: 沒有其他訊息需要摘要
+          justNow: 剛剛
+          minutesAgo: " {{ .Minutes }} 分鐘前"
+          hoursAgo: " {{ .Hours }} 小時前"
+          hoursMinutesAgo: " {{ .Hours }} 小時 {{ .Minutes }} 分鐘前"

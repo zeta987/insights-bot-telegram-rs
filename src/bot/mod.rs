@@ -1,37 +1,60 @@
+pub mod access;
+pub mod callback_answer;
 pub mod commands;
 pub mod context;
 pub mod handlers;
+pub mod jobs;
+pub mod listener;
 pub mod middleware;
 pub mod router;
 
-use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
-use teloxide::dispatching::ShutdownToken;
 use teloxide::prelude::*;
-use teloxide::types::BotCommand;
-use teloxide::update_listeners::webhooks;
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use tracing::{info, warn};
+use tracing::info;
 
 use context::AppContext;
 
 /// A running dispatcher, returned once the Telegram bot has been authorized
 /// and its update loop has been armed (spawned, not blocked on).
 pub struct BotHandle {
-    shutdown_token: ShutdownToken,
-    join_handle: JoinHandle<()>,
+    shutdown: oneshot::Sender<()>,
+    media: Option<Arc<crate::services::media::MediaQueue>>,
+    intake: JoinHandle<()>,
+    routes: JoinHandle<()>,
 }
 
 impl BotHandle {
-    /// Stop the dispatcher and wait for it to finish, mirroring Go's
-    /// `bot.Stop(ctx)` (`pkg/bots/tgbot/tgbot.go`).
+    /// Stop intake before draining queued updates. Telegram keeps the webhook
+    /// registration for a replacement process.
     pub async fn shutdown(self) {
-        if let Ok(wait) = self.shutdown_token.shutdown() {
-            wait.await;
+        self.shutdown_with(std::future::ready(())).await;
+    }
+
+    /// Close the transport before stopping services used by accepted
+    /// updates. Service cleanup cannot keep the webhook accepting new work.
+    pub async fn shutdown_with(mut self, stop_service: impl Future<Output = ()>) {
+        let _ = self.shutdown.send(());
+        // A media publication may hold the read lock needed by an accepted
+        // edit. Release it before waiting for either webhook receipts or routes.
+        // Main still joins the workers and blocking decoders before closing SQL.
+        if let Some(media) = &self.media {
+            media.request_stop();
         }
-        let _ = self.join_handle.await;
+        if tokio::time::timeout(Duration::from_secs(10), &mut self.intake)
+            .await
+            .is_err()
+        {
+            self.intake.abort();
+            let _ = self.intake.await;
+        }
+        // Accepted short actions, especially removals, must reach the handler.
+        // Generation jobs have a separate deadline in BackgroundJobs::drain.
+        let _ = tokio::join!(self.routes, stop_service);
     }
 }
 
@@ -53,121 +76,14 @@ pub async fn run(ctx: Arc<AppContext>) -> Result<BotHandle> {
     let me = bot
         .get_me()
         .await
-        .map_err(|e| anyhow::anyhow!("failed to authorize telegram bot: {e}"))?;
-    ctx.lifecycle.mark_bot_authorized();
-    info!("authorized as bot @{}", me.username());
-
-    // Register bot commands with Telegram for menu display.
-    if let Err(e) = register_commands(&bot).await {
-        warn!(error = %e, "failed to register bot commands");
-    }
-
-    let webhook_url = ctx.config.telegram.webhook_url.clone();
-
-    // Decide: webhook mode or long-polling mode.
-    if let Some(url) = webhook_url {
-        run_webhook(bot, ctx, &url).await
-    } else {
-        run_polling(bot, ctx).await
-    }
-}
-
-/// Register bot commands with Telegram using setMyCommands API.
-///
-/// Go has no equivalent of this menu registration -- it is a decided,
-/// kept-as-is Rust-only addition -- but each description's *content* is
-/// aligned with the same Go strings `/help` renders (see
-/// `handlers::system::BASIC_GROUP` and `RECAP_GROUP`), including the recap
-/// group's Go quirk of always being Simplified Chinese regardless of
-/// locale. This stays static English/Chinese literals rather than an i18n
-/// lookup, since `setMyCommands` is called once at startup with no
-/// per-viewer locale to key off of.
-async fn register_commands(bot: &Bot) -> Result<()> {
-    let commands = vec![
-        BotCommand::new("start", "Begin interacting with the bot"),
-        BotCommand::new("help", "Obtain assistance"),
-        BotCommand::new("cancel", "Cancel any ongoing operations."),
-        BotCommand::new("recap", "总结过去的聊天记录并生成回顾快报"),
-        BotCommand::new(
-            "configure_recap",
-            "配置聊天记录回顾（需要管理权限，<b>请在配置的时候尽量避免使用匿名用户身份或者其他群组的身份进行配置，可能会导致权限检查异常而配置失败。</b>）",
-        ),
-        BotCommand::new(
-            "recap_forwarded_start",
-            "使 Bot 接收在私聊中转发给 Bot 的消息，并在发送 /recap_forwarded 后开始总结",
-        ),
-        BotCommand::new(
-            "recap_forwarded",
-            "使 Bot 停止接收在私聊中转发给 Bot 的消息，对已经转发过的消息进行总结",
-        ),
-        BotCommand::new("subscribe_recap", "订阅当前群组的定时聊天回顾"),
-        BotCommand::new("unsubscribe_recap", "取消订阅当前群组的定时聊天回顾"),
-    ];
-
-    bot.set_my_commands(commands)
-        .await
-        .map_err(|e| anyhow::anyhow!("setMyCommands failed: {}", e))?;
-
-    info!("bot commands registered successfully");
-    Ok(())
-}
-
-async fn run_polling(bot: Bot, ctx: Arc<AppContext>) -> Result<BotHandle> {
-    info!("starting telegram dispatcher (long-polling mode)");
-    let mut dispatcher = router::build_dispatcher(bot, ctx);
-    let shutdown_token = dispatcher.shutdown_token();
-    // teloxide 0.14's dispatch loop synchronously parks its calling thread
-    // (`std::thread::scope` + `Thread::park` in dispatcher.rs:416) while the
-    // real work runs on teloxide's own internal runtime. Parking a runtime
-    // worker orphans this runtime's IO driver and starves every other task,
-    // so the dispatcher gets a blocking-pool thread, which exists to be
-    // blocked.
-    let handle = tokio::runtime::Handle::current();
-    let join_handle = tokio::task::spawn_blocking(move || {
-        handle.block_on(async move {
-            dispatcher.dispatch().await;
-        });
-    });
-    Ok(BotHandle {
-        shutdown_token,
-        join_handle,
-    })
-}
-
-async fn run_webhook(bot: Bot, ctx: Arc<AppContext>, webhook_url: &str) -> Result<BotHandle> {
-    let port = ctx.config.telegram.webhook_port.unwrap_or(8443);
-    let addr: SocketAddr = ([0, 0, 0, 0], port).into();
-
-    // Append bot token to webhook URL for security (matches Go implementation).
-    let full_url = format!("{}/{}", webhook_url.trim_end_matches('/'), bot.token());
-    let url = full_url
-        .parse()
-        .map_err(|e| anyhow::anyhow!("invalid webhook URL: {}", e))?;
-
-    info!(
-        "starting telegram dispatcher (webhook mode) on {} -> {}",
-        addr, webhook_url
-    );
-
-    let listener = webhooks::axum(bot.clone(), webhooks::Options::new(addr, url))
-        .await
-        .map_err(|e| anyhow::anyhow!("failed to setup webhook: {}", e))?;
-
-    let mut dispatcher = router::build_dispatcher(bot, ctx);
-    let shutdown_token = dispatcher.shutdown_token();
-    // Same blocking-pool placement as `run_polling`: the dispatch loop parks
-    // its thread for the process lifetime.
-    let handle = tokio::runtime::Handle::current();
-    let join_handle = tokio::task::spawn_blocking(move || {
-        handle.block_on(async move {
-            dispatcher
-                .dispatch_with_listener(listener, LoggingErrorHandler::new())
-                .await;
-        });
-    });
-
-    Ok(BotHandle {
-        shutdown_token,
-        join_handle,
-    })
+        .map_err(|_| anyhow::anyhow!("failed to authorize telegram bot"))?;
+    info!("authorized Telegram bot");
+    let menu_bot = bot.clone();
+    let locale = ctx.i18n.clone();
+    let jobs = ctx.jobs.clone();
+    let handle = listener::start(bot, me, ctx).await?;
+    drop(jobs.spawn(async move {
+        commands::sync_command_menu(&menu_bot, &locale).await;
+    }));
+    Ok(handle)
 }

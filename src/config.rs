@@ -16,14 +16,14 @@ pub enum Locale {
 }
 
 impl Locale {
-    fn from_lookup<F>(lookup: &F) -> Self
-    where
-        F: Fn(&str) -> Option<String>,
-    {
+    pub const ALL: [Self; 3] = [Self::En, Self::ZhHant, Self::ZhHans];
+
+    fn from_lookup<F: Fn(&str) -> Option<String>>(lookup: &F) -> Self {
         match lookup("INSIGHTS_LANG").as_deref() {
             Some("zh-Hans") => Self::ZhHans,
             Some("zh-Hant") => Self::ZhHant,
-            _ => Self::En,
+            Some(code) => Self::from_canonical(code).unwrap_or(Self::En),
+            None => Self::En,
         }
     }
 
@@ -31,40 +31,44 @@ impl Locale {
         Self::from_lookup(&|key| env::var(key).ok())
     }
 
-    pub fn code(&self) -> &'static str {
+    pub const fn code(self) -> &'static str {
         match self {
             Self::En => "en",
-            Self::ZhHans => "zh-Hans",
-            Self::ZhHant => "zh-Hant",
+            Self::ZhHant => "zh-TW",
+            Self::ZhHans => "zh-CN",
         }
     }
 
-    /// Map a Telegram (or stored feature-flag) language code to a [`Locale`],
-    /// case-insensitively, falling back to `fallback` for a missing or empty
-    /// code.
-    ///
-    /// This is a documented i18n divergence from Go. Go's `Context.Language()`
-    /// (`pkg/bots/tgbot/context.go:141-156`) returns the sender's raw
-    /// `language_code` unmodified and always falls back to the literal
-    /// `"en"`; Go's i18n matcher then resolves that raw BCP 47 tag against
-    /// whichever locale bundles it has loaded, which in practice is only
-    /// `en` and `zh-CN`, so nearly every non-Chinese tag (and even most
-    /// Chinese region tags) resolves to English there. This port ships an
-    /// additional `zh-Hant` bundle Go does not have, so it is worth serving
-    /// Traditional-Chinese-region tags instead of leaving them on English:
-    /// `zh`, `zh-cn`, `zh-hans`, `zh-sg` resolve to [`Locale::ZhHans`];
-    /// `zh-tw`, `zh-hk`, `zh-mo`, `zh-hant` resolve to [`Locale::ZhHant`];
-    /// everything else resolves to [`Locale::En`]. Callers choose the
-    /// fallback for an absent code: Go's own default of `en` where no
-    /// operator-configured fallback exists, or `AppConfig::locale` where
-    /// this port wants an operator's `INSIGHTS_LANG` choice to still govern.
+    /// Database, callback and Redis values use strict, case-sensitive codes.
+    pub fn from_canonical(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|l| l.code() == code)
+    }
+
+    pub const fn native_name(self) -> &'static str {
+        match self {
+            Self::En => "English",
+            Self::ZhHant => "繁體中文",
+            Self::ZhHans => "简体中文",
+        }
+    }
+    pub const fn prompt_name(self) -> &'static str {
+        match self {
+            Self::En => "English",
+            Self::ZhHant => "Traditional Chinese (Taiwan)",
+            Self::ZhHans => "Simplified Chinese",
+        }
+    }
+
+    /// Normalize Telegram sender hints only. Never use this to interpret a
+    /// previously stored group value or to validate a language action.
     pub fn from_language_code(code: Option<&str>, fallback: Self) -> Self {
-        let Some(code) = code.filter(|code| !code.is_empty()) else {
-            return fallback;
-        };
-        match code.to_ascii_lowercase().as_str() {
-            "zh" | "zh-cn" | "zh-hans" | "zh-sg" => Self::ZhHans,
-            "zh-tw" | "zh-hk" | "zh-mo" | "zh-hant" => Self::ZhHant,
+        let Some(code) = code else { return fallback };
+        let code = code.trim().to_ascii_lowercase().replace('_', "-");
+        match code.as_str() {
+            "zh-hant" | "zh-tw" | "zh-hk" | "zh-mo" => Self::ZhHant,
+            "zh" | "zh-hans" | "zh-cn" | "zh-sg" => Self::ZhHans,
+            s if s.starts_with("zh-hant-") => Self::ZhHant,
+            s if s.starts_with("zh-hans-") => Self::ZhHans,
             _ => Self::En,
         }
     }
@@ -86,7 +90,105 @@ impl TelegramConfig {
     pub fn bot(&self) -> Bot {
         let api_url = Url::parse(self.api_base())
             .expect("Telegram API endpoint was validated during configuration loading");
-        Bot::new(&self.bot_token).set_api_url(api_url)
+        Bot::with_client(&self.bot_token, telegram_http_client()).set_api_url(api_url)
+    }
+}
+
+/// API requests carry a token in their path and may carry private messages
+/// in the body. Redirects and replaying a sent request are unsafe for both
+/// clients. A connection that never opened carried nothing, so try it again.
+/// Teloxide allows five seconds to connect, where Go's client allows thirty.
+pub(crate) fn telegram_http_client() -> reqwest::Client {
+    telegram_http_settings()
+        .build()
+        .expect("could not build Telegram client")
+}
+
+fn telegram_http_settings() -> reqwest::ClientBuilder {
+    teloxide::net::default_reqwest_settings()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::for_host(AnyHost).classify_fn(|attempt| {
+            let never_opened = attempt
+                .error()
+                .and_then(|error| error.downcast_ref::<reqwest::Error>())
+                .is_some_and(reqwest::Error::is_connect);
+            if never_opened {
+                attempt.retryable()
+            } else {
+                attempt.success()
+            }
+        }))
+}
+
+/// Without redirects, the configured API host is the only one contacted.
+struct AnyHost;
+
+impl PartialEq<&str> for AnyHost {
+    fn eq(&self, _: &&str) -> bool {
+        true
+    }
+}
+
+/// Optional application credentials for deletion checks. Keep the hash out
+/// of debug output and separate from the required Bot API token.
+#[derive(Clone)]
+pub struct TelegramApiConfig {
+    pub api_id: i32,
+    pub api_hash: String,
+}
+
+impl TelegramApiConfig {
+    fn from_lookup(lookup: &impl Fn(&str) -> Option<String>) -> Self {
+        // TL initConnection takes a signed 32-bit ID, even on 64-bit hosts.
+        let api_id = match trimmed_non_empty(lookup, "TELEGRAM_API_ID") {
+            None => 0,
+            Some(raw) => match raw.parse::<i32>() {
+                Ok(id) if id > 0 => id,
+                _ => {
+                    // Configuration is parsed before the tracing subscriber starts.
+                    eprintln!(
+                        "warning: TELEGRAM_API_ID must be a positive 32-bit integer, checking for deleted messages over MTProto is disabled"
+                    );
+                    0
+                }
+            },
+        };
+        Self {
+            api_id,
+            api_hash: trimmed_non_empty(lookup, "TELEGRAM_API_HASH").unwrap_or_default(),
+        }
+    }
+
+    /// Evaluate once at startup, before creating a verifier or a session.
+    pub fn verifier_bot_id(&self, token: &str, redis_available: bool) -> Option<i64> {
+        if self.api_id <= 0 || self.api_hash.is_empty() {
+            tracing::info!(
+                "checking for deleted messages over MTProto is off: set TELEGRAM_API_ID and TELEGRAM_API_HASH to leave messages deleted in groups out of recaps"
+            );
+            return None;
+        }
+        if token.is_empty() {
+            tracing::info!(
+                "checking for deleted messages over MTProto is off: TELEGRAM_BOT_TOKEN is empty"
+            );
+            return None;
+        }
+        if !redis_available {
+            tracing::info!(
+                "checking for deleted messages over MTProto is off: Redis is not available to keep the session"
+            );
+            return None;
+        }
+        let bot_id = token
+            .split_once(':')
+            .and_then(|(prefix, _)| prefix.parse::<i64>().ok())
+            .filter(|id| *id > 0);
+        if bot_id.is_none() {
+            tracing::warn!(
+                "checking for deleted messages over MTProto is off: the bot token does not start with a bot ID"
+            );
+        }
+        bot_id
     }
 }
 
@@ -94,6 +196,8 @@ impl TelegramConfig {
 pub struct DbConfig {
     pub postgres_url: Option<String>,
     pub sqlite_file: Option<String>,
+    /// Explicitly allow creating the shared tables in an empty PostgreSQL database.
+    pub allow_empty: bool,
 }
 
 #[derive(Clone)]
@@ -119,10 +223,14 @@ pub struct RedisConfig {
 
 #[derive(Clone, Debug)]
 pub struct RecapOpenAiConfig {
+    pub fact_check_enabled: bool,
+    pub timezone_shift_seconds: i64,
     pub primary_model: String,
     pub primary_backups: Vec<String>,
     pub condensed_model: String,
     pub condensed_backups: Vec<String>,
+    pub translation_model: String,
+    pub translation_backups: Vec<String>,
     pub check_model: Option<String>,
     pub check_backups: Vec<String>,
     pub token_limit: i64,
@@ -131,6 +239,44 @@ pub struct RecapOpenAiConfig {
     pub force_check_failure: bool,
     pub force_condensed_primary_failure: bool,
     pub verbose_payload_logs: bool,
+}
+
+#[derive(Clone)]
+pub struct MediaConfig {
+    pub enabled: bool,
+    pub model: String,
+    pub backups: Vec<String>,
+    pub max_file_bytes: u64,
+    pub max_voice_seconds: u64,
+    pub max_video_seconds: u64,
+    pub language: String,
+}
+
+impl MediaConfig {
+    fn from_lookup(lookup: &impl Fn(&str) -> Option<String>, primary_model: &str) -> Self {
+        let model = trimmed_non_empty(lookup, "MEDIA_UNDERSTANDING_MODEL_NAME")
+            .unwrap_or_else(|| primary_model.to_owned());
+        let backups = normalized_backups(lookup("MEDIA_UNDERSTANDING_MODEL_NAME_backup"), &model);
+        // Match Go's signed decimal parsing and cap downloads before converting MiB.
+        let max_file_mb = positive_i64_or_default(lookup("MEDIA_UNDERSTANDING_MAX_FILE_MB"), 10);
+        Self {
+            enabled: bool_switch(lookup, "MEDIA_UNDERSTANDING_ENABLED"),
+            model,
+            backups,
+            max_file_bytes: (max_file_mb.min(20) as u64) << 20,
+            max_voice_seconds: positive_i64_or_default(
+                lookup("MEDIA_UNDERSTANDING_MAX_VOICE_SECONDS"),
+                300,
+            ) as u64,
+            max_video_seconds: positive_i64_or_default(
+                lookup("MEDIA_UNDERSTANDING_MAX_VIDEO_SECONDS"),
+                180,
+            ) as u64,
+            language: lookup("CHAT_HISTORIES_SUMMARIZATION_LANGUAGE")
+                .filter(|language| !language.is_empty())
+                .unwrap_or_else(|| "Simplified Chinese".to_owned()),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -145,7 +291,10 @@ impl CondensedPromptConfig {
             .user_prompt
             .as_deref()
             .context("SARCASTIC_CONDENSED_USER_PROMPT is not configured")?;
-        render_go_template(template, [("ChatHistory", chat_history)])
+        render_go_template(
+            template,
+            [("ChatHistory", chat_history), ("Language", "English")],
+        )
     }
 }
 
@@ -159,11 +308,15 @@ pub struct AutoRecapTestConfig {
 pub struct AppConfig {
     pub locale: Locale,
     pub telegram: TelegramConfig,
+    pub telegram_api: TelegramApiConfig,
     pub db: DbConfig,
     pub redis: RedisConfig,
     pub openai: OpenAiConfig,
     pub recap_openai: RecapOpenAiConfig,
+    pub media: MediaConfig,
     pub condensed_prompts: CondensedPromptConfig,
+    /// Only manual recaps can reuse earlier recaps of the same chat.
+    pub recap_reuse_enabled: bool,
     pub manual_recap_rate_per_seconds: i64,
     pub timezone_shift_seconds: i64,
     pub auto_recap_test: AutoRecapTestConfig,
@@ -198,19 +351,21 @@ impl AppConfig {
             ))?,
             webhook_url: optional_non_empty(&lookup, "TELEGRAM_BOT_WEBHOOK_URL"),
             webhook_port: optional_non_empty(&lookup, "TELEGRAM_BOT_WEBHOOK_PORT")
-                .and_then(|value| value.parse::<u16>().ok()),
+                .map(|value| {
+                    value
+                        .parse::<u16>()
+                        .ok()
+                        .filter(|port| *port > 0)
+                        .context("invalid TELEGRAM_BOT_WEBHOOK_PORT")
+                })
+                .transpose()?,
         };
 
         let postgres_url = optional_non_empty(&lookup, "DATABASE_URL")
             .or_else(|| optional_non_empty(&lookup, "DB_CONNECTION_STR"));
         let db = DbConfig {
-            sqlite_file: optional_non_empty(&lookup, "SQLITE_PATH").or_else(|| {
-                if postgres_url.is_none() {
-                    Some("data/dev.db".to_owned())
-                } else {
-                    None
-                }
-            }),
+            sqlite_file: optional_non_empty(&lookup, "SQLITE_PATH"),
+            allow_empty: bool_switch(&lookup, "IB_ALLOW_EMPTY_DATABASE"),
             postgres_url,
         };
 
@@ -235,6 +390,7 @@ impl AppConfig {
 
         let primary_model = trimmed_non_empty(&lookup, "OPENAI_API_MODEL_NAME")
             .unwrap_or_else(|| "gpt-3.5-turbo".to_owned());
+        let media = MediaConfig::from_lookup(&lookup, &primary_model);
         let primary_backups = normalized_backups(
             optional_non_empty(&lookup, "OPENAI_API_MODEL_NAME_backup"),
             &primary_model,
@@ -244,6 +400,12 @@ impl AppConfig {
         let condensed_backups = normalized_backups(
             optional_non_empty(&lookup, "SARCASTIC_CONDENSED_MODEL_NAME_backup"),
             &condensed_model,
+        );
+        let translation_model = trimmed_non_empty(&lookup, "RECAP_TRANSLATION_MODEL_NAME")
+            .unwrap_or_else(|| "gemini-3.5-flash-lite".to_owned());
+        let translation_backups = normalized_backups(
+            optional_non_empty(&lookup, "RECAP_TRANSLATION_MODEL_NAME_backup"),
+            &translation_model,
         );
         let check_model = trimmed_non_empty(&lookup, "CHECK_MODEL");
         let check_backups = check_model.as_ref().map_or_else(Vec::new, |primary| {
@@ -260,11 +422,18 @@ impl AppConfig {
                 "OPENAI_API_TOKEN_LIMIT minus OPENAI_API_CHAT_HISTORIES_RECAP_TOKEN_LIMIT must be strictly positive"
             );
         }
+        let timezone_shift_seconds = optional_non_empty(&lookup, "TIMEZONE_SHIFT_SECONDS")
+            .and_then(|value| value.parse::<i64>().ok())
+            .unwrap_or(0);
         let recap_openai = RecapOpenAiConfig {
+            fact_check_enabled: enabled_by_default(lookup("RECAP_FACT_CHECK_ENABLED").as_deref()),
+            timezone_shift_seconds,
             primary_model: primary_model.clone(),
             primary_backups,
             condensed_model,
             condensed_backups,
+            translation_model,
+            translation_backups,
             check_model,
             check_backups,
             token_limit,
@@ -280,7 +449,13 @@ impl AppConfig {
         };
         let user_prompt = optional_non_empty(&lookup, "SARCASTIC_CONDENSED_USER_PROMPT");
         if let Some(template) = user_prompt.as_deref() {
-            render_go_template(template, [("ChatHistory", "__config_validation_probe__")])?;
+            render_go_template(
+                template,
+                [
+                    ("ChatHistory", "__config_validation_probe__"),
+                    ("Language", "English"),
+                ],
+            )?;
         }
         let condensed_prompts = CondensedPromptConfig {
             system_prompt: optional_non_empty(&lookup, "SARCASTIC_CONDENSED_SYSTEM_PROMPT"),
@@ -288,7 +463,7 @@ impl AppConfig {
         };
         let openai = OpenAiConfig {
             api_key,
-            api_base: openai_api_base(optional_non_empty(&lookup, "OPENAI_API_HOST")),
+            api_base: openai_api_base(trimmed_non_empty(&lookup, "OPENAI_API_HOST"))?,
             model: primary_model,
             token_limit: u32::try_from(token_limit).ok(),
             recap_token_limit: u32::try_from(recap_reserve).ok(),
@@ -297,18 +472,21 @@ impl AppConfig {
         Ok(Self {
             locale,
             telegram,
+            telegram_api: TelegramApiConfig::from_lookup(&lookup),
             db,
             redis,
             openai,
             recap_openai,
+            media,
             condensed_prompts,
+            recap_reuse_enabled: enabled_by_default(
+                lookup("CHAT_HISTORIES_RECAP_REUSE_ENABLED").as_deref(),
+            ),
             manual_recap_rate_per_seconds: nonnegative_i64_or_zero(optional_non_empty(
                 &lookup,
                 "HARD_LIMIT_MANUAL_RECAP_RATE_PER_SECONDS",
             )),
-            timezone_shift_seconds: optional_non_empty(&lookup, "TIMEZONE_SHIFT_SECONDS")
-                .and_then(|value| value.parse::<i64>().ok())
-                .unwrap_or(0),
+            timezone_shift_seconds,
             auto_recap_test: AutoRecapTestConfig {
                 enabled: bool_switch(&lookup, "AUTO_RECAP_TEST_ENABLED"),
                 chat_id: optional_non_empty(&lookup, "AUTO_RECAP_TEST_CHAT_ID")
@@ -437,15 +615,49 @@ fn telegram_api_endpoint(value: Option<String>) -> Result<String> {
     Ok(normalized.to_owned())
 }
 
-fn openai_api_base(value: Option<String>) -> Option<String> {
-    value.map(|value| {
-        let normalized = value.trim_end_matches('/');
-        if normalized.ends_with("/v1") {
-            normalized.to_owned()
-        } else {
-            format!("{normalized}/v1")
-        }
-    })
+fn enabled_by_default(value: Option<&str>) -> bool {
+    !value.is_some_and(|v| v.trim() == "0" || v.trim().eq_ignore_ascii_case("false"))
+}
+
+/// Go uses only the configured origin, including an explicit port. Do not
+/// copy a path, query, fragment or embedded login into model requests.
+fn openai_api_base(value: Option<String>) -> Result<Option<String>> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    let invalid =
+        || anyhow::anyhow!("OPENAI_API_HOST must be an HTTP(S) host without user information");
+    // Validate the original authority first. URL normalization otherwise
+    // repairs missing slashes and can send the key to a different host.
+    let first = raw.split(['/', '?', '#']).next().unwrap_or_default();
+    let prefix = first.split(':').next().unwrap_or_default();
+    let (scheme, rest) = if let Some(scheme) = ["http", "https"]
+        .into_iter()
+        .find(|s| prefix.eq_ignore_ascii_case(s))
+    {
+        let rest = raw[prefix.len()..]
+            .strip_prefix("://")
+            .ok_or_else(invalid)?;
+        (scheme, rest)
+    } else {
+        ("http", raw.as_str())
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty()
+        || authority.ends_with(':')
+        || authority.contains(['@', '\\'])
+        || authority
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return Err(invalid());
+    }
+    let base = format!("{scheme}://{authority}/v1");
+    let url = Url::parse(&base).map_err(|_| invalid())?;
+    if !url.has_host() || url.port() == Some(0) {
+        return Err(invalid());
+    }
+    Ok(Some(base))
 }
 
 fn parse_go_template(source: &str) -> Result<gtmpl::Template> {
@@ -470,3 +682,6 @@ pub(crate) fn render_go_template<'a>(
         .render(&gtmpl::Context::from(context))
         .map_err(|_| anyhow::anyhow!("SARCASTIC_CONDENSED_USER_PROMPT is invalid"))
 }
+
+#[cfg(test)]
+mod tests;

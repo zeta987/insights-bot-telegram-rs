@@ -1,0 +1,228 @@
+system:
+  commands:
+    groups:
+      basic:
+        name: Basic Commands
+        commands:
+          start:
+            help: Begin interacting with the bot
+          help:
+            help: Obtain assistance
+            message: |
+              Greetings! 👋 Welcome to using Insights Bot!
+
+              I currently support these commands:
+
+              {{ .Commands }}
+          cancel:
+            help: Cancel any ongoing operations.
+            alreadyCancelledAll: No ongoing operations to cancel
+  errors:
+    invalidCallbackAction: Sorry, this action is no longer valid. Please start it again and try once more.
+    unexpected: Something went wrong. Please try again later.
+
+commands:
+  groups:
+    recap:
+      name: Chat Recap
+      commands:
+        recap:
+          help: Summarize recent chat history into a recap
+          groupsOnly: Chat recaps can only be created in groups and supergroups.
+          notEnabled: Chat recaps are not enabled in this group yet. A group admin needs to turn them on with /configure_recap first.
+          failed: Failed to create the chat recap. Please try again later.
+          sendFailed: Failed to send the chat recap. Please try again later.
+          rateLimited: Sorry, you've hit the rate limit. To keep the service stable, this command can be used once every {{ .Interval }}. Please wait {{ .Wait }} and try again. Thanks for your understanding.
+          selectHours: How many hours of chat should the recap cover?
+          selectHoursForGroup: |-
+            You are creating a chat recap for <b>{{ .ChatTitle }}</b>.
+            How many hours of chat should the recap cover?
+          anonymousAdminInPrivateMode: Anonymous admins can't request chat recaps in groups that deliver recaps by private message. Switch to your personal account and try again.
+          neverStartedChat: |-
+            Sorry, I couldn't send you the guide for creating a chat recap because you have <b>never started a chat</b> with this bot (@{{ .Username }}).
+
+            The group creator set this group to deliver chat recaps by <b>private message</b>, so the bot needs to message you to continue. Do either of the following:
+            1. <b>Open the link</b> https://t.me/{{ .Username }}?start={{ .HashKey }} to start a chat with the bot and continue your /recap request;
+            2. Tap the bot's profile picture, start a chat, then send /recap in the group again.
+          blocked: |-
+            Sorry, I couldn't send you the guide for creating a chat recap because you have <b>stopped</b> or <b>blocked</b> this bot (@{{ .Username }}).
+
+            The group creator set this group to deliver chat recaps by <b>private message</b>, so the bot needs to message you to continue. Please:
+            1. <b>Unblock</b> the bot;
+            2. <b>Open the link</b> https://t.me/{{ .Username }}?start={{ .HashKey }} to continue, or send /recap in the group again.
+          generating: Creating a recap of the past {{ .Duration }} of chat, please wait...
+          generatingForGroup: Creating a recap of the past {{ .Duration }} of chat in <b>{{ .ChatTitle }}</b>, please wait...
+          notEnoughMessages: There are no more than 5 messages from the past {{ .Duration }} to recap yet. How about chatting a bit more and trying again?
+          notEnoughMessagesPrivate: There are no more than 5 messages from the past {{ .Duration }} to recap yet. How about waiting for the group to chat a bit more and trying again?
+          currentChat: Current chat
+        configureRecap:
+          help: Configure chat recaps (admins only. <b>Avoid configuring as an anonymous admin or on behalf of another group, which can make the permission check fail.</b>)
+          groupsOnly: Chat recaps can only be configured in groups and supergroups.
+          instruction: Sure. Tap the options below to configure chat recaps.
+          menu:
+            recapHeader: 🔈 Chat recaps
+            enabled: "On"
+            disabled: "Off"
+            deliveryHeader: 📩 Recap delivery
+            ratesHeader: 🛎️ Automatic recaps per day
+            ratesOption: "{{ .Rates }} times"
+            pinHeader: 🪧 Pin automatic recaps
+            done: ✅ Done
+          status:
+            recapOn: Chat recaps are on. The bot will collect messages in this group and send recaps on schedule.
+            recapOff: Chat recaps are off. The bot will no longer collect messages in this group.
+            modePublic: Recap delivery is now <b>{{ .Mode }}</b>. Recaps will be sent to this group on schedule.
+            modePrivate: Recap delivery is now <b>{{ .Mode }}</b>. Recaps will be sent on schedule to members who subscribed with /subscribe_recap.
+            rates: Automatic recaps per day set to <b>{{ .Rates }}</b>. Recaps will be sent at {{ .Times }}.
+            timeSeparator: ", "
+            pinOn: Pinning is on. Automatic recaps sent to this group will be pinned.
+            pinOff: Pinning is off. Automatic recaps will no longer be pinned.
+          errors:
+            botNotAdmin: Sorry, this can't be done. The bot is not a <b>group admin</b>, so it no longer records messages. To configure chat recaps, <b>make the bot a group admin first</b>, then run the command again.
+            groupsOnly: Sorry, this can't be done. Only admins of <b>groups</b> and <b>supergroups</b> can configure chat recaps. Add the bot to a group, make it an admin, and configure it from an admin account.
+            adminRequired: Sorry, this can't be done. Configuring chat recaps requires <b>admin</b> permission.
+            creatorRequired: Sorry, this can't be done. Only the <b>group creator</b> can change this setting.
+            unavailable: Chat recaps can't be configured right now. Please try again later.
+            applyFailed: Something went wrong while applying the chat recap settings. Please try again later.
+            enableFailed: Failed to turn on chat recaps. Please try again later.
+            disableFailed: Failed to turn off chat recaps. Please try again later.
+            modeFailed: Failed to change the recap delivery. Please try again later.
+            ratesFailed: Failed to change the automatic recaps per day. Please try again later.
+            pinEnableFailed: Failed to turn on pinning. Please try again later.
+            pinDisableFailed: Failed to turn off pinning. Please try again later.
+        language:
+          groupsOnly: The bot language can only be changed in groups and supergroups.
+          changed: Bot language changed to {{ .Language }}.
+          toast: Language set to {{ .Language }}
+          unchanged: "{{ .Language }} is already selected"
+          notYourPanel: This panel belongs to another admin. Send /configure_recap to open your own.
+          adminsOnly: Only group admins can change the language.
+          checkFailed: Couldn't verify your admin status. Please try again later.
+          saveFailed: Failed to change the language. Please try again later.
+        recapForwardedStart:
+          help: Collect messages forwarded to the bot in a private chat, then summarize them with /recap_forwarded
+          privateOnly: This command can only be used in private chats.
+          started: Sure. Send me the messages you want summarized within 2 hours. When you're done, send /recap_forwarded to start the recap!
+          cancelled: Done, I've cleared the messages. To summarize forwarded messages again, send /recap_forwarded_start.
+        recapForwarded:
+          help: Stop collecting forwarded messages and summarize the ones received so far
+          privateOnly: This command can only be used in private chats.
+          generating: Creating a recap of the messages received so far, please wait...
+          failed: Failed to create the chat recap. Please try again later.
+          sendFailed: Failed to send the chat recap. Please try again later.
+          notEnoughMessages: I've received fewer than 5 messages so far. How about sending me a few more and trying again?
+          completed: Recap complete! Not happy with it? Send /recap_forwarded again to regenerate it. To summarize something else, send /cancel first to clear the messages received so far. Otherwise the cached messages are cleared automatically after 2 hours.
+          title: Forwarded messages
+          fallbackCondensed: Recap of forwarded messages
+        subscribeRecap:
+          help: Subscribe to the scheduled chat recaps of this group
+          groupsOnly: Scheduled chat recaps can only be subscribed to in groups and supergroups.
+          anonymousAdmin: Anonymous admins can't subscribe to scheduled chat recaps. Switch to your personal account and try again.
+          notEnabled: Chat recaps are not enabled in this group yet. A group admin needs to turn them on with /configure_recap before you can subscribe.
+          failed: Something went wrong while subscribing to the scheduled chat recaps. Please try again later.
+          subscribed: You have subscribed to the scheduled chat recaps of <b>{{ .ChatTitle }}</b>!
+          neverStartedChat: |-
+            Sorry, I couldn't subscribe you to this group's scheduled chat recaps because you have <b>never started a chat</b> with this bot (@{{ .Username }}).
+
+            Subscribed recaps are delivered by private message, so the bot needs permission to message you. Do either of the following to finish subscribing:
+            1. <b>Open the link</b> https://t.me/{{ .Username }}?start={{ .HashKey }} to start a chat with the bot;
+            2. Tap the bot's profile picture, start a chat, then send /subscribe_recap in the group again.
+          blocked: |-
+            Sorry, I couldn't subscribe you to this group's scheduled chat recaps because you have <b>stopped</b> or <b>blocked</b> this bot (@{{ .Username }}).
+
+            Subscribed recaps are delivered by private message, so the bot needs permission to message you. Please:
+            1. <b>Unblock</b> the bot;
+            2. <b>Open the link</b> https://t.me/{{ .Username }}?start={{ .HashKey }} to finish subscribing, or send /subscribe_recap in the group again.
+        unsubscribeRecap:
+          help: Unsubscribe from the scheduled chat recaps of this group
+          groupsOnly: Scheduled chat recaps can only be unsubscribed from in groups and supergroups.
+          failed: Something went wrong while unsubscribing. Please try again later.
+          unsubscribed: You have unsubscribed from the scheduled chat recaps of <b>{{ .ChatTitle }}</b>.
+
+modules:
+  telegram:
+    chatMigration:
+      notification: |
+        {{.Name}} @{{.Username}} has observed your group's upgrading to a <b>supergroup</b>, where the group ID will change. Rest assured, we've smoothly transitioned all historical data to the new group ID, while maintaining all your settings unaltered. However, due to Telegram's limitations, messages sent before the upgrade keep IDs that don't belong to the new group, so recaps that still include them can't link back to those messages. We regret any inconvenience caused by such migrations.
+
+    welcome:
+      messageSuperGroup: |
+        🤗 Welcome to @{{.Username}}!
+
+        - For chat history summaries, please assign me as admin (all permissions can be omitted) using a <b>non-anonymous identity</b> (recommended, otherwise permission validation may fail). Then, start /configure_recap@{{.Username}} to configure chat recap.
+
+        - Revoking my admin role will prompt me to delete all recorded messages, along with historical data and logs (only if no modifications have been made by other bot operators).
+
+        Questions?
+
+        1. Enter /help@{{.Username}} for command information.
+        2. Submit an issue at the <a href="https://github.com/nekomeowww/insights-bot">open-source repository</a> for further details from the developers.
+
+        Enjoy your experience!
+      messageNormalGroup: |
+        🤗 Welcome to @{{.Username}}!
+
+        - For chat history summaries, please assign me as admin (all permissions can be omitted) using a <b>non-anonymous identity</b> (recommended, otherwise permission validation may fail). Then, start /configure_recap@{{.Username}} to configure chat recap.
+
+        - Removing my admin status is a simple way to delete all bot-recorded messages, automatically purging bot data unless modifications have been made by another maintainer.
+
+        ⚠️ Your group isn't a supergroup yet; message reference linking will not work.
+
+        To enable message reference linking:
+
+        - Temporarily switch your group to public, then revert to private.
+        - Upgrade to a supergroup by other means.
+
+        Questions?
+
+        1. Consult /help@{{.Username}} for command details.
+        2. Visit our <a href="https://github.com/nekomeowww/insights-bot">GitHub</a> for support.
+
+        Enjoy your experience!
+
+    recap:
+      unsubscribeButton: Unsubscribe
+      languageSwitch:
+        unavailable: This language version is no longer available.
+        failed: Failed to switch recap language. Please try again later.
+      hourCount:
+        singular: "{{ .Count }} hour"
+        plural: "{{ .Count }} hours"
+      minuteCount:
+        singular: "{{ .Count }} minute"
+        plural: "{{ .Count }} minutes"
+      fallbackCondensed: Group chat recap of the past {{ .Duration }}
+      sendModes:
+        publicly: Public
+        privateSubscriptions: Private
+        unknownMode: Other
+      richRecap:
+        headingUntitled: Chat recap
+        heading: "Chat recap: {{ .Title }}"
+        automatic: Created automatically
+        automaticWithHours: "Automatic **{{ .Hours }}-hour** recap"
+        requestedBy: "Requested by {{ .Initiator }}"
+        requestedByWithHours: "{{ .Initiator }} requested a **{{ .Hours }}-hour** recap"
+        unknownUser: Unknown user
+        subscriptionNotice: "This is the scheduled chat recap of **{{ .ChatTitle }}** that you subscribed to."
+        generalGroupNotice: Message links are not available for basic groups yet; upgrade the group to a supergroup to enable them.
+        folds:
+          condensed: Condensed summary
+          detailed: Detailed summary
+          modelInfo: Model info
+        modelInfo:
+          condensedLine: "Condensed summary: {{ .Model }}"
+          detailedLine: "Detailed summary: {{ .Model }}"
+          translationLine: "Translation model: {{ .Model }}"
+          checkLine: "Check model: {{ .Model }}"
+          unavailable: Unavailable
+          notConfigured: Not configured
+          separator: ", "
+        reuse:
+          line: "Reused recaps: {{ .Count }} (newest ends {{ .Age }}); {{ .Summarized }}"
+          summarized: "new messages summarized: {{ .Count }}"
+          nothingToSummarize: no new messages to summarize
+          justNow: just now
+          minutesAgo: "{{ .Minutes }} min ago"
+          hoursAgo: "{{ .Hours }} h ago"
+          hoursMinutesAgo: "{{ .Hours }} h {{ .Minutes }} min ago"

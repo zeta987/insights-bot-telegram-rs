@@ -4,13 +4,14 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use teloxide::{
     Bot,
-    payloads::UnpinChatMessageSetters,
+    payloads::{PinChatMessageSetters, UnpinChatMessageSetters},
     prelude::Requester,
     types::{ChatId, InlineKeyboardMarkup, Message, MessageId},
 };
 
 use crate::{
-    db::{Database, sent_messages},
+    bot::access::RecapAccess,
+    db::{Database, recap_options, sent_messages},
     services::recap_delivery::{
         BeforeSendHook, RecapDeliveryConfig, RecapDeliveryError, RecapDeliverySender,
         send_rich_recap_parts,
@@ -57,7 +58,9 @@ pub trait AutoRecapPinClient: Send + Sync {
 #[async_trait]
 impl AutoRecapPinClient for Bot {
     async fn pin_message(&self, chat_id: i64, message_id: i32) -> Result<()> {
+        // Go pins silently. Telegram notifies every member by default.
         self.pin_chat_message(ChatId(chat_id), MessageId(message_id))
+            .disable_notification(true)
             .await
             .context("pin Telegram message")?;
         Ok(())
@@ -91,65 +94,97 @@ where
     let mut report = AutoRecapDeliveryReport::default();
 
     for target in targets {
-        let delivery = send_rich_recap_parts(
-            sender,
-            RecapDeliveryConfig {
-                chat_id: target.chat_id,
-                parts: target.parts,
-                reply_markup: target.keyboard,
-                before_send: before_send.clone(),
-                ..Default::default()
-            },
-        )
-        .await;
+        report.targets.push(
+            deliver_auto_recap_target(db, sender, pinner, target, before_send.clone(), None).await,
+        );
+    }
+    report
+}
 
-        match delivery {
-            Ok(messages) => {
-                if messages.is_empty() {
-                    tracing::error!(
-                        chat_id = target.chat_id,
-                        "automatic recap delivered no messages"
-                    );
-                    report.targets.push(AutoRecapTargetReport {
-                        chat_id: target.chat_id,
-                        messages,
-                        delivery_error: None,
-                        pin_succeeded: false,
-                    });
-                    continue;
-                }
-
-                let pin_succeeded = if target.pin_first {
-                    replace_pinned_message(db, pinner, target.chat_id, messages[0].id.0).await
-                } else {
-                    false
-                };
-                persist_messages(db, &messages, pin_succeeded).await;
-                report.targets.push(AutoRecapTargetReport {
-                    chat_id: target.chat_id,
-                    messages,
-                    delivery_error: None,
-                    pin_succeeded,
-                });
+/// Production callers supply the source access token and the original
+/// subscriber UUID (absent for the group). Telegram sends are authorized
+/// separately after every rate-limit wait, including plain-text fallback.
+pub(crate) async fn deliver_auto_recap_target<S, P>(
+    db: &Database,
+    sender: &S,
+    pinner: &P,
+    target: AutoRecapDeliveryTarget,
+    before_send: Option<BeforeSendHook>,
+    authorization: Option<(&RecapAccess, Option<&str>)>,
+) -> AutoRecapTargetReport
+where
+    S: RecapDeliverySender + ?Sized,
+    P: AutoRecapPinClient + ?Sized,
+{
+    let chat_id = target.chat_id;
+    let delivery = send_rich_recap_parts(
+        sender,
+        RecapDeliveryConfig {
+            chat_id,
+            parts: target.parts,
+            reply_markup: target.keyboard,
+            before_send,
+            ..Default::default()
+        },
+    )
+    .await;
+    let (messages, delivery_error) = match delivery {
+        Ok(messages) => {
+            if messages.is_empty() {
+                tracing::error!(chat_id, "automatic recap delivered no messages");
             }
-            Err(failure) => {
-                tracing::error!(
-                    chat_id = target.chat_id,
-                    sent_message_count = failure.messages.len(),
-                    error = %failure.error,
-                    "automatic recap target delivery failed"
-                );
-                persist_messages(db, &failure.messages, false).await;
-                report.targets.push(AutoRecapTargetReport {
-                    chat_id: target.chat_id,
-                    messages: failure.messages,
-                    delivery_error: Some(failure.error),
-                    pin_succeeded: false,
-                });
-            }
+            (messages, None)
         }
+        Err(failure) => {
+            tracing::error!(
+                chat_id,
+                sent_message_count = failure.messages.len(),
+                error = %failure.error,
+                "automatic recap target delivery failed"
+            );
+            (failure.messages, Some(failure.error))
+        }
+    };
+    let mut report = AutoRecapTargetReport {
+        chat_id,
+        messages,
+        delivery_error,
+        pin_succeeded: false,
+    };
+    if report.messages.is_empty() {
+        return report;
     }
 
+    // Revocation can race the last Telegram response or a failed later
+    // part. Guard every local write, including persistence of a prefix.
+    let _guard = if let Some((access, subscription)) = authorization {
+        let result = match subscription {
+            Some(id) => access.authorize_subscriber(chat_id, id).await,
+            None => access.authorize_group().await,
+        };
+        match result {
+            Ok(guard) => Some(guard),
+            Err(error) => {
+                tracing::warn!(chat_id, %error, "automatic recap authorization changed");
+                return report;
+            }
+        }
+    } else {
+        None
+    };
+
+    if report.delivery_error.is_none() && target.pin_first {
+        let pin_enabled = authorization.is_none()
+            || matches!(
+                recap_options::find_one(db, chat_id).await,
+                Ok(Some(options)) if options.pin_auto_recap_message
+            );
+        if pin_enabled {
+            report.pin_succeeded =
+                replace_pinned_message(db, pinner, chat_id, report.messages[0].id.0).await;
+        }
+    }
+    persist_messages(db, &report.messages, report.pin_succeeded).await;
     report
 }
 
@@ -239,5 +274,108 @@ async fn persist_messages(db: &Database, messages: &[Message], pin_first: bool) 
                 "failed to persist delivered automatic recap message"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        bot::access::ChatAccess,
+        config::DbConfig,
+        db::feature_flags,
+        services::{
+            recap_delivery::{PlainRecapSendRequest, RichRecapSendRequest},
+            telegram_rich_message::TelegramRichMessageError,
+        },
+    };
+
+    struct Receipt {
+        access: ChatAccess,
+        revoke: bool,
+    }
+
+    #[async_trait]
+    impl RecapDeliverySender for Receipt {
+        async fn send_rich(
+            &self,
+            request: RichRecapSendRequest,
+        ) -> Result<Message, TelegramRichMessageError> {
+            let sent = serde_json::from_value(serde_json::json!({
+                "message_id": 15, "date": 1_710_000_000,
+                "chat": {"id": request.chat_id, "type": "supergroup"},
+                "text": "delivered"
+            }))
+            .unwrap();
+            if self.revoke {
+                self.access.write(request.chat_id).await.invalidate();
+            }
+            Ok(sent)
+        }
+
+        async fn send_plain(
+            &self,
+            _: PlainRecapSendRequest,
+        ) -> Result<Message, TelegramRichMessageError> {
+            unreachable!()
+        }
+    }
+
+    #[async_trait]
+    impl AutoRecapPinClient for Receipt {
+        async fn pin_message(&self, _: i64, _: i32) -> Result<()> {
+            assert!(!self.revoke, "revoked receipt must not be pinned");
+            Ok(())
+        }
+
+        async fn unpin_message(&self, _: i64, _: i32) -> Result<()> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_revoked_delivery_receipt_cannot_pin_or_persist_the_sent_message() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let db = Database::connect_from_env(&DbConfig {
+            postgres_url: None,
+            sqlite_file: Some(temp.path().join("sent.db").to_string_lossy().into_owned()),
+            allow_empty: false,
+        })
+        .await?;
+        for (chat_id, revoke) in [(-101, true), (-102, false)] {
+            feature_flags::enable_recap(&db, chat_id, "supergroup", "Group").await?;
+            recap_options::set_pin_enabled(&db, chat_id).await?;
+            let sender = Receipt {
+                access: ChatAccess::default(),
+                revoke,
+            };
+            let access = sender.access.begin(&db, chat_id).await?;
+            drop(access.authorize_group().await?);
+            let report = deliver_auto_recap_target(
+                &db,
+                &sender,
+                &sender,
+                AutoRecapDeliveryTarget {
+                    chat_id,
+                    parts: vec!["recap".into()],
+                    pin_first: true,
+                    ..Default::default()
+                },
+                None,
+                Some((&access, None)),
+            )
+            .await;
+            assert!(report.delivery_error.is_none());
+            assert_eq!(report.messages.len(), 1);
+            assert_eq!(report.pin_succeeded, !revoke);
+            let rows: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM sent_messages WHERE chat_id = $1")
+                    .bind(chat_id)
+                    .fetch_one(&db.pool)
+                    .await?;
+            assert_eq!(rows, i64::from(!revoke));
+        }
+        db.pool.close().await;
+        Ok(())
     }
 }

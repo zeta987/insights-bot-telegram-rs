@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use chrono::{DateTime, Days, NaiveDateTime, Timelike, Utc};
+use chrono::{DateTime, Days, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::redis::recap_state::RecapStateStore;
@@ -65,7 +65,6 @@ pub async fn pop_due_auto_recap(
     let Some(member) = store.auto_recap_zpop_due(now_ms).await? else {
         return Ok(None);
     };
-    store.auto_recap_zrem(&member).await?;
     decode_auto_recap_member(&member).map(Some)
 }
 
@@ -95,32 +94,26 @@ pub fn next_auto_recap_at_ms(
     timezone_shift_seconds: i64,
     rates_per_day: i32,
 ) -> i64 {
-    let offset_ms = timezone_shift_seconds.saturating_mul(1_000);
-    let local_ms = now_utc_ms.saturating_add(offset_ms);
-    let local_now = DateTime::<Utc>::from_timestamp_millis(local_ms)
-        .expect("automatic recap timestamp must be in chrono's supported range");
     let slots = schedule_slots(rates_per_day);
-    let (date, hour) = match slots
-        .iter()
-        .copied()
-        .find(|target| local_now.hour() < *target)
-    {
-        Some(hour) => (local_now.date_naive(), hour),
-        None => (
-            local_now
-                .date_naive()
-                .checked_add_days(Days::new(1))
-                .expect("next automatic recap date must be representable"),
-            slots[0],
-        ),
+    let next = |offset_ms: i64| {
+        let local = DateTime::<Utc>::from_timestamp_millis(now_utc_ms.checked_add(offset_ms)?)?;
+        let today = local.date_naive();
+        let (date, hour) = match slots.iter().copied().find(|&hour| local.hour() < hour) {
+            Some(hour) => (today, hour),
+            None => (today.checked_add_days(Days::new(1))?, slots[0]),
+        };
+        date.and_hms_opt(hour, 0, 0)?
+            .and_utc()
+            .timestamp_millis()
+            .checked_sub(offset_ms)
     };
-    let local_due: NaiveDateTime = date
-        .and_hms_opt(hour, 0, 0)
-        .expect("automatic recap schedule hours are valid");
-    local_due
-        .and_utc()
-        .timestamp_millis()
-        .saturating_sub(offset_ms)
+    // Match the prompt's UTC fallback when the fixed offset cannot be
+    // represented, including when only the next local day is out of range.
+    timezone_shift_seconds
+        .checked_mul(1_000)
+        .and_then(next)
+        .or_else(|| next(0))
+        .unwrap_or(i64::MAX)
 }
 
 /// Message-history window paired with the effective daily rate.

@@ -1,6 +1,6 @@
 //! `sent_messages` repository.
 //!
-//! Ported from Go v1.0.0 `internal/models/chathistories/sent_messages.go`. Only
+//! Ported from Go 91184ab `internal/models/chathistories/sent_messages.go`. Only
 //! the automatic recap delivery writes here, and it always stores
 //! `messageType = autoRecapMessage`; no manual or forwarded shape exists in the
 //! pinned source, so none is invented.
@@ -13,10 +13,11 @@ use crate::db::{
     models::{FROM_PLATFORM_TELEGRAM, MESSAGE_TYPE_AUTO_RECAP, SentMessage},
 };
 
+// Keep ORDER BY created_at on the numeric source, never its string projection.
 const SELECT_COLUMNS: &str = "SELECT CAST(id AS TEXT), CAST(chat_id AS TEXT),
         CAST(message_id AS TEXT), CAST(text AS TEXT), CAST(is_pinned AS TEXT),
         CAST(from_platform AS TEXT), CAST(message_type AS TEXT),
-        CAST(created_at AS TEXT), CAST(updated_at AS TEXT)
+        CAST(created_at AS TEXT) AS created_at_text, CAST(updated_at AS TEXT)
      FROM sent_messages";
 
 const INSERT_POSTGRES: &str = "INSERT INTO sent_messages

@@ -125,11 +125,16 @@ async fn insert(
 /// A missing row is created carrying only the mode, so the daily rate stays at
 /// the schema default of zero rather than the four the find-or-create path uses.
 pub async fn set_send_mode(db: &Database, chat_id: i64, mode: AutoRecapSendMode) -> Result<()> {
+    set_raw_send_mode(db, chat_id, mode.as_stored()).await
+}
+
+/// Go's callback may carry a value unknown to the current menu version.
+pub async fn set_raw_send_mode(db: &Database, chat_id: i64, mode: i64) -> Result<()> {
     let Some(existing) = find_one(db, chat_id).await? else {
-        insert(db, chat_id, mode.as_stored(), 0, false).await?;
+        insert(db, chat_id, mode, 0, false).await?;
         return Ok(());
     };
-    if existing.auto_recap_send_mode == mode.as_stored() {
+    if existing.auto_recap_send_mode == mode {
         return Ok(());
     }
 
@@ -138,7 +143,7 @@ pub async fn set_send_mode(db: &Database, chat_id: i64, mode: AutoRecapSendMode)
     sqlx::query(
         "UPDATE telegram_chat_recaps_options SET auto_recap_send_mode = $1 WHERE chat_id = $2",
     )
-    .bind(mode.as_stored())
+    .bind(mode)
     .bind(chat_id)
     .execute(&db.pool)
     .await?;
@@ -227,9 +232,12 @@ pub async fn delete_by_chat_id(db: &Database, chat_id: i64) -> Result<()> {
     Ok(())
 }
 
+pub(super) const MOVE_CHAT: &str =
+    "UPDATE telegram_chat_recaps_options SET chat_id = $1 WHERE chat_id = $2";
+
 /// Move every options row onto the new chat identifier.
 pub async fn migrate_chat_id(db: &Database, from_chat_id: i64, to_chat_id: i64) -> Result<()> {
-    sqlx::query("UPDATE telegram_chat_recaps_options SET chat_id = $1 WHERE chat_id = $2")
+    sqlx::query(MOVE_CHAT)
         .bind(to_chat_id)
         .bind(from_chat_id)
         .execute(&db.pool)

@@ -5,22 +5,39 @@ use std::{
 
 use anyhow::Result;
 use tracing_appender::non_blocking::WorkerGuard;
-use tracing_subscriber::{EnvFilter, Registry, fmt, layer::SubscriberExt};
+use tracing_subscriber::{
+    EnvFilter, Layer, Registry, filter::filter_fn, fmt, layer::SubscriberExt,
+};
 
 use crate::config::AppConfig;
 
-const ASYNC_OPENAI_SAFE_FILTER: &str = "async_openai::client=error";
+#[cfg(test)]
+mod tests;
+
+fn telemetry_filter(log_level: &str) -> Result<impl Layer<Registry>> {
+    let configured = EnvFilter::try_new(log_level).or_else(|_| EnvFilter::try_new("info"))?;
+    // Enforce this on both events and spans before either formatter sees
+    // their fields. A more specific user directive must never override it.
+    Ok(configured.and_then(filter_fn(|metadata| {
+        let target = metadata.target();
+        // Raw protocol diagnostics can contain entire messages and session
+        // keys even at ERROR. The application reports safe failures on mtproto.
+        if target.starts_with("grammers_") {
+            return false;
+        }
+        // async-openai logs upstream response bodies at WARN.
+        if target == "async_openai::client" || target.starts_with("async_openai::client::") {
+            return *metadata.level() == tracing::Level::ERROR;
+        }
+        true
+    })))
+}
 
 /// Initialize tracing with optional file logging.
 /// Returns a WorkerGuard that must be held for the duration of the program
 /// to ensure all logs are flushed to the file.
 pub fn init_tracing(config: &AppConfig) -> Result<Option<WorkerGuard>> {
-    let filter = EnvFilter::try_new(&config.log_level)
-        .or_else(|_| EnvFilter::try_new("info"))?
-        // async-openai logs the complete 5xx response body and 429 message at
-        // WARN before returning the error. Those bodies may contain user or
-        // provider data, so only this dependency target is raised to ERROR.
-        .add_directive(ASYNC_OPENAI_SAFE_FILTER.parse()?);
+    let filter = telemetry_filter(&config.log_level)?;
 
     // If LOG_FILE_PATH is set, output to both stdout and file
     if let Some(ref log_path) = config.log_file_path {

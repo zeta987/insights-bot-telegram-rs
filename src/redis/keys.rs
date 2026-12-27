@@ -1,7 +1,6 @@
 //! Exact Redis key literals and hash codecs for the recap domain.
 //!
-//! Every literal here is pinned to Go v1.0.0 commit
-//! `02aee8ce260165592e2152eb5a024a602e4eced1`. Changing any string in this file
+//! Shared keys follow Go 91184ab. Changing an existing wire key
 //! silently invalidates callback buttons and deep links that are already live in
 //! Telegram, so treat them as a wire format rather than as implementation
 //! detail.
@@ -14,6 +13,12 @@ pub const CALLBACK_PAYLOAD_TTL_SECONDS: i64 = 86_400;
 pub const START_CONTEXT_TTL_SECONDS: i64 = 86_400;
 /// Lifetime of both forwarded-session keys.
 pub const FORWARDED_SESSION_TTL_SECONDS: i64 = 7_200;
+/// Go retains the origin of an upgraded supergroup for thirty days.
+pub const CHAT_MIGRATION_TTL_SECONDS: i64 = 30 * 24 * 60 * 60;
+/// Completed edits outlive Telegram's 24-hour update redelivery window.
+pub const APPLIED_EDIT_TTL_SECONDS: i64 = 48 * 60 * 60;
+/// Retain completed membership events across Telegram redelivery.
+pub const MEMBERSHIP_TTL_SECONDS: i64 = 48 * 60 * 60;
 /// Lifetime of the per-actor delete-later list.
 pub const DELETE_LATER_TTL_SECONDS: i64 = 86_400;
 
@@ -47,6 +52,7 @@ pub const ROUTE_RECAP_FEEDBACK_REACT: &str = "recap/recap/feedback/react";
 pub const ROUTE_CONFIGURE_AUTO_RECAP_RATES_PER_DAY: &str =
     "recap/configure/auto_recap_rates_per_day";
 pub const ROUTE_CONFIGURE_PIN: &str = "recap/configure/pin";
+pub const ROUTE_CONFIGURE_LANGUAGE: &str = "recap/configure/language";
 /// Compatibility route for recap buttons that were minted by `/smr`.
 ///
 /// `/smr` generation itself is deliberately out of scope; only the feedback
@@ -54,7 +60,7 @@ pub const ROUTE_CONFIGURE_PIN: &str = "recap/configure/pin";
 pub const ROUTE_SMR_SUMMARIZATION_FEEDBACK_REACT: &str = "smr/summarization/feedback/react";
 
 /// Every callback route literal Go registers, in registration order.
-pub const REGISTERED_CALLBACK_ROUTES: [&str; 9] = [
+pub const REGISTERED_CALLBACK_ROUTES: [&str; 10] = [
     ROUTE_SELECT_HOUR,
     ROUTE_CONFIGURE_TOGGLE,
     ROUTE_CONFIGURE_ASSIGN_MODE,
@@ -63,6 +69,7 @@ pub const REGISTERED_CALLBACK_ROUTES: [&str; 9] = [
     ROUTE_RECAP_FEEDBACK_REACT,
     ROUTE_CONFIGURE_AUTO_RECAP_RATES_PER_DAY,
     ROUTE_CONFIGURE_PIN,
+    ROUTE_CONFIGURE_LANGUAGE,
     ROUTE_SMR_SUMMARIZATION_FEEDBACK_REACT,
 ];
 
@@ -181,6 +188,26 @@ pub fn forwarded_control_key(user_id: i64) -> String {
 /// Redis key of the forwarded-session replay batch for `user_id`.
 pub fn forwarded_batch_key(user_id: i64) -> String {
     format!("{FORWARDED_KEY_PREFIX}/{user_id}/batch")
+}
+
+/// The migration marker belongs to the destination supergroup.
+pub fn chat_migration_key(chat_id: i64) -> String {
+    format!("chat_migration/{chat_id}")
+}
+
+/// Rust-only reverse lookup. Always verify the destination's Go marker.
+pub fn moved_to_key(from_chat_id: i64) -> String {
+    format!("rs/moved/v1/{from_chat_id}")
+}
+
+/// Rust-only replay protection, independent of the forwarded session lifetime.
+pub fn edit_stamp_key(chat_id: i64, message_id: i64) -> String {
+    format!("rs/edit/v1/{chat_id}/{message_id}")
+}
+
+/// Rust-only access withdrawals, membership ordering and pending carried edits.
+pub fn access_journal_key(chat_id: i64) -> String {
+    format!("rs/access/v1/{chat_id}")
 }
 
 /// Redis key of the delete-later list for `user_id`.

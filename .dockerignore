@@ -21,6 +21,12 @@ target/
 # Local data and logs
 data/
 logs/
+dump.rdb
+bot.ps1
+*.cmd
+AGENTS.local.md
+CLAUDE.local.md
+.agents/
 
 # Documentation
 *.md
