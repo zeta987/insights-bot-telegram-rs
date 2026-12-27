@@ -2,21 +2,11 @@
 
 **English** · [正體中文](README.zh-TW.md)
 
-A Telegram bot written in Rust that recaps group chats on demand or on a schedule. Expand a recap for details. In groups that support message links, citations take you back to the original messages.
+A Rust Telegram bot that recaps busy group chats on demand or on a schedule. Expand **Condensed summary** for the key points, or **Detailed summary** for topic breakdowns. In supergroups, **Detailed summary** includes inline numbered links when sources are available, letting you jump back to the original message for context.
 
 <p align="center">
-  <img src="docs/images/demo-en.gif" width="560" alt="A Telegram recap with English captions showing how to expand Model info and switch languages">
+  <img src="docs/images/demo-en.gif" width="560" alt="Expand both summaries, follow citation 2 to the original message, view model information and switch languages. English captions.">
 </p>
-
-<details>
-<summary>View still screenshots</summary>
-
-<p>
-  <img src="docs/images/overview-en.png" width="48%" alt="A 12-hour Telegram recap with all three sections collapsed">
-  <img src="docs/images/models-en.png" width="48%" alt="Model info expanded to show which models generated, translated and checked the recap">
-</p>
-
-</details>
 
 | Command | What it does |
 | --- | --- |

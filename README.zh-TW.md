@@ -2,21 +2,11 @@
 
 [English](README.md) · **正體中文**
 
-用 Rust 開發的 Telegram 群組回顧機器人，可隨時或定時整理群組討論。展開回顧即可檢視詳細內容。在支援訊息連結的群組中，還能從引用連回原訊息。
+用 Rust 開發的 Telegram 機器人，可隨時或定時整理繁忙的群組對話。展開「濃縮總結」掌握重點，或展開「詳細總結」逐項閱讀討論。在超級群組中，「詳細總結」有可用來源時會附上行內數字連結，點選即可跳回原訊息檢視上下文。
 
 <p align="center">
-  <img src="docs/images/demo-zh-TW.gif" width="560" alt="附正體中文字幕的 Telegram 回顧示範，展示如何展開模型資訊及切換語言">
+  <img src="docs/images/demo-zh-TW.gif" width="560" alt="附正體中文字幕的回顧示範。展開濃縮總結及詳細總結，點選引用編號 2 跳回原訊息，再檢視模型資訊並切換語言。">
 </p>
-
-<details>
-<summary>檢視靜態截圖</summary>
-
-<p>
-  <img src="docs/images/overview-zh.png" width="48%" alt="Telegram 的 12 小時群組回顧，三個區段都已摺疊">
-  <img src="docs/images/models-zh.png" width="48%" alt="展開模型資訊，檢視產生、翻譯及校對回顧所用的模型">
-</p>
-
-</details>
 
 | 指令 | 用途 |
 | --- | --- |
