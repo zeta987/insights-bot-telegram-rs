@@ -859,8 +859,8 @@ excluding generated migration metadata and test-only fixtures; line coverage
 must reach at least 95%, and uncovered changed branches are recorded in the
 parity ledger with their reason and a manual or integration check.
 
-After automated checks, webhook mode binds
-`TELEGRAM_BOT_WEBHOOK_PORT=9487`, uses the bore public base as
+After automated checks, webhook mode binds the test listener port set in
+`TELEGRAM_BOT_WEBHOOK_PORT`, uses the public test endpoint set in
 `TELEGRAM_BOT_WEBHOOK_URL`, and appends the bot-token path without printing it
 in logs or reports. AyuGram verifies manual, forwarded, automatic public,
 automatic subscriber, continuation replies, feedback, unsubscribe, and pinning

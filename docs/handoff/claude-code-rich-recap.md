@@ -14,9 +14,9 @@ route/buttons required by Rich recap messages.
 ## Repositories
 
 - Rust target and current working directory:
-  `D:\Data\Coding_Github\Projects\_TG_BOT\insights-bot-workspace\insights-bot-telegram-rs`
+  `<rust-checkout>`
 - Go source:
-  `D:\Data\Coding_Github\Projects\_TG_BOT\insights-bot-workspace\insights-bot-go`
+  `<go-checkout>`
 - Rust branch: `feat/rich-recap-parity`
 - Behavior ledger:
   `docs/parity/go-v1.0.0-rich-recap-ledger.md`
@@ -245,8 +245,8 @@ non-`/smr` Telegram callsite matches pinned Go or appears in
 `docs/parity/go-parity-deviations.md`, and the test pool is closed except
 the `AUTO_RECAP_TEST_ENABLED` immediate path recorded there.
 
-The live Telegram verification ran on 2026-08-16 through the owner's bore
-webhook tunnel on port 9487 with AyuGram against a real group. Verified
+The live Telegram verification ran on 2026-08-16 through a test webhook
+endpoint with AyuGram in a real group. Verified
 end-to-end: the composite `/health` JSON staying up, `/help`, the
 `/configure_recap` disabled five-row keyboard, toggle-enable editing in
 place to the nine-row keyboard with Go's exact selection markers and

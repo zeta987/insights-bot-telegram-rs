@@ -61,7 +61,7 @@
 - Modify: `src/bot/context.rs`
 - Modify: `.env.example`
 - Modify: `README.md`
-- Modify: `README.zh-CN.md`
+- Modify: `README.zh-TW.md`
 - Modify: `tests/config_tests.rs`
 - Update: `docs/parity/go-v1.0.0-rich-recap-ledger.md`
 
@@ -624,7 +624,7 @@ pub fn next_auto_recap_at_ms(
 
 - Modify: `.env.example`
 - Modify: `README.md`
-- Modify: `README.zh-CN.md`
+- Modify: `README.zh-TW.md`
 - Modify: `locales/en.yml`
 - Modify: `locales/zh-Hans.yml`
 - Modify: `locales/zh-Hant.yml`
@@ -635,7 +635,7 @@ pub fn next_auto_recap_at_ms(
 - [ ] Verify `.env.example` contains every exact-case variable with fake values and both READMEs describe Redis, Rich delivery, subscriptions, forwarded sessions, feedback, automatic fan-out, pinning, safety adapters, and local test startup without exposing production data.
 - [ ] Run the complete automated gate: `cargo fmt --check`, `cargo check`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo test`, `git diff --check`, and `cargo llvm-cov` with the changed recap module denominator at or above 95%.
 - [ ] Run a final parity-ledger audit: every included row complete, exactly three Rust Rich delivery production call sites, no `/smr` generation route, no unmapped Go branch, and every permitted delta identified as a documented safety adapter.
-- [ ] Start an isolated test stack, bind webhook port `9487`, use the bore public base without printing the token path, and record AyuGram results for manual, forwarded, automatic public, automatic subscriber, continuation replies, feedback, unsubscribe, and pinning. Use a local mock Telegram endpoint for fallback, recursive split, partial-send, and upstream-error scenarios.
+- [ ] Start an isolated test stack. Set `TELEGRAM_BOT_WEBHOOK_PORT` to the test listener port and `TELEGRAM_BOT_WEBHOOK_URL` to the public test endpoint. Keep the token path out of logs and reports. Record AyuGram results for manual, forwarded, automatic public, automatic subscriber, continuation replies, feedback, unsubscribe, and pinning. Use a local mock Telegram endpoint for fallback, recursive split, partial-send, and upstream-error scenarios.
 - [ ] Record visible text/buttons, first and continuation message IDs, reply relationships, test SQL state, and test Redis state in `docs/parity/ayugram-rich-recap-acceptance.md` using only isolated identifiers and redacted endpoint data.
 - [ ] Perform the final staged security/PII scan, create the signed acceptance commit, verify signature/trailer, and push.
 
